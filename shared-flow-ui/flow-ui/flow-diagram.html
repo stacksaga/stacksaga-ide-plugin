@@ -6,6 +6,7 @@
   <title>StackSaga Flow Diagram</title>
   <style>
     :root {
+      color-scheme: dark;
       --bg: #1e1f22;
       --surface: #2b2d30;
       --surface-2: #313338;
@@ -33,6 +34,7 @@
       --err-border: rgba(248, 113, 113, 0.42);
     }
     body.light {
+      color-scheme: light;
       --bg: #f7f8fa;
       --surface: #ffffff;
       --surface-2: #f1f3f6;
@@ -78,6 +80,8 @@
       height: 100%;
     }
     .toolbar {
+      position: relative;
+      z-index: 30;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -201,6 +205,182 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       color: var(--muted);
     }
+    .executor-bar {
+      position: relative;
+      z-index: 29;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .executor-bar-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .executor-picker {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .executor-combo-wrap {
+      display: inline-flex;
+      align-items: center;
+      min-width: 280px;
+      max-width: 390px;
+      height: 27px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+    }
+    .executor-combo-wrap:focus-within,
+    .executor-combo-wrap:hover:not(.disabled) {
+      border-color: var(--accent);
+      box-shadow: 0 2px 8px var(--hover-glow);
+    }
+    .executor-combo-wrap.disabled {
+      opacity: 0.65;
+      cursor: wait !important;
+    }
+    .executor-search-icon {
+      margin-left: 8px;
+      color: var(--muted);
+      flex-shrink: 0;
+      pointer-events: none;
+    }
+    .executor-search-input {
+      flex: 1;
+      min-width: 170px;
+      height: 100%;
+      padding: 0 6px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      outline: none;
+    }
+    .executor-search-input::placeholder {
+      color: var(--muted);
+    }
+    .executor-search-input:disabled {
+      cursor: wait !important;
+    }
+    .executor-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 0;
+      cursor: pointer !important;
+      transition: color 0.12s ease, background 0.12s ease;
+    }
+    .executor-icon-btn:not(:disabled):hover {
+      color: var(--text);
+      background: var(--btn-hover-bg);
+    }
+    .executor-icon-btn:disabled {
+      cursor: wait !important;
+      opacity: 0.55;
+    }
+    .executor-icon-btn svg {
+      pointer-events: none;
+    }
+    .executor-clear-btn {
+      display: none;
+      border-radius: 3px;
+    }
+    .executor-clear-btn.visible {
+      display: inline-flex;
+    }
+    .executor-toggle-btn {
+      border-left: 1px solid var(--border);
+      border-radius: 0 4px 4px 0;
+    }
+    .executor-dropdown {
+      position: absolute;
+      top: calc(100% + 5px);
+      left: 0;
+      min-width: 280px;
+      max-width: 400px;
+      max-height: 300px;
+      overflow-y: auto;
+      padding: 4px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--tooltip-shadow);
+      z-index: 60;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .executor-dropdown.open {
+      display: flex;
+    }
+    .executor-option {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      text-align: left;
+      padding: 6px 8px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      cursor: pointer !important;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .executor-option,
+    .executor-option * {
+      cursor: pointer !important;
+    }
+    .executor-option:hover,
+    .executor-option.active-nav {
+      background: var(--btn-hover-bg);
+      border-color: var(--accent);
+    }
+    .executor-option.selected {
+      background: var(--surface-2);
+      border-color: var(--border);
+      font-weight: 700;
+    }
+    .executor-option.selected.active-nav {
+      border-color: var(--accent);
+    }
+    .executor-empty {
+      padding: 8px 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .executor-option-tag {
+      flex-shrink: 0;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .executor-option-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text);
+    }
     .viewport {
       position: relative;
       flex: 1;
@@ -259,6 +439,11 @@
     }
     .node-card.clickable:hover:not(:has(.hook-chip.clickable:hover)) .open-hint {
       opacity: 1;
+    }
+    .node-card.focus-highlight .card-bg {
+      stroke: var(--accent) !important;
+      stroke-width: 3 !important;
+      filter: drop-shadow(0 0 14px var(--hover-glow)) brightness(1.12);
     }
     .hook-chip {
       cursor: default;
@@ -557,6 +742,31 @@
       </div>
     </div>
 
+    <div class="executor-bar">
+      <span class="executor-bar-label">Executor</span>
+      <div id="executorPicker" class="executor-picker">
+        <div id="executorComboWrap" class="executor-combo-wrap">
+          <svg class="executor-search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="executorSearchInput" type="text" class="executor-search-input" placeholder="Search or select executor..." autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="executorDropdown" title="Type to filter executors or pick one to navigate" />
+          <button id="executorClearBtn" type="button" class="executor-icon-btn executor-clear-btn" title="Clear search" aria-label="Clear search">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+          <button id="executorPickerBtn" type="button" class="executor-icon-btn executor-toggle-btn" aria-haspopup="listbox" aria-expanded="false" title="Show all executors">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+        </div>
+        <div id="executorDropdown" class="executor-dropdown" role="listbox" aria-label="Executors"></div>
+      </div>
+    </div>
+
     <div id="viewport" class="viewport">
       <div id="diagramStage" class="diagram-stage">
         <svg id="diagramSvg" xmlns="http://www.w3.org/2000/svg">
@@ -629,7 +839,9 @@
         panX: 40,
         panY: 36,
         contentBounds: { width: 800, height: 500 },
-        themeOverride: null
+        themeOverride: null,
+        nodePositions: new Map(),
+        nodeElements: new Map()
       };
 
       const svg = document.getElementById('diagramSvg');
@@ -643,6 +855,16 @@
       const validationErrorTitle = document.getElementById('validationErrorTitle');
       const validationErrorList = document.getElementById('validationErrorList');
       const legendEl = document.querySelector('.legend');
+      const executorPicker = document.getElementById('executorPicker');
+      const executorComboWrap = document.getElementById('executorComboWrap');
+      const executorSearchInput = document.getElementById('executorSearchInput');
+      const executorClearBtn = document.getElementById('executorClearBtn');
+      const executorPickerBtn = document.getElementById('executorPickerBtn');
+      const executorDropdown = document.getElementById('executorDropdown');
+      let selectedExecutorId = '';
+      let allExecutors = [];
+      let filteredExecutors = [];
+      let activeOptionIdx = -1;
       const zoomReadout = document.getElementById('zoomReadout');
       const btnThemeLight = document.getElementById('btnThemeLight');
       const btnThemeDark = document.getElementById('btnThemeDark');
@@ -910,6 +1132,281 @@
         setZoom(state.zoom * 0.85, r.width / 2, r.height / 2);
       });
       document.getElementById('btnFit').addEventListener('click', fitToViewport);
+
+      let focusHighlightTimer = 0;
+      let focusAnimRaf = 0;
+
+      function closeExecutorDropdown() {
+        if (executorDropdown) executorDropdown.classList.remove('open');
+        if (executorPickerBtn) executorPickerBtn.setAttribute('aria-expanded', 'false');
+        if (executorSearchInput) executorSearchInput.setAttribute('aria-expanded', 'false');
+        activeOptionIdx = -1;
+      }
+
+      function updateClearBtnVisibility() {
+        if (!executorClearBtn || !executorSearchInput) return;
+        executorClearBtn.classList.toggle('visible', Boolean(executorSearchInput.value));
+      }
+
+      function syncActiveOptionHighlight() {
+        if (!executorDropdown) return;
+        const items = Array.from(executorDropdown.querySelectorAll('.executor-option'));
+        items.forEach((opt, idx) => {
+          const isActive = idx === activeOptionIdx;
+          opt.classList.toggle('active-nav', isActive);
+          if (isActive && typeof opt.scrollIntoView === 'function') {
+            opt.scrollIntoView({ block: 'nearest' });
+          }
+        });
+      }
+
+      function selectExecutorItem(execNode) {
+        if (!execNode) return;
+        selectedExecutorId = execNode.id;
+        if (executorSearchInput) {
+          executorSearchInput.value = execNode.label || '';
+        }
+        updateClearBtnVisibility();
+        closeExecutorDropdown();
+        focusNodeById(execNode.id);
+      }
+
+      function renderExecutorDropdownOptions(query) {
+        if (!executorDropdown) return;
+        executorDropdown.innerHTML = '';
+        const q = String(query || '').trim().toLowerCase();
+        filteredExecutors = allExecutors.filter(n => {
+          if (!q) return true;
+          const kindTag = n.kind === 'COMMAND_EXECUTOR' ? 'cmd command' : 'qry query';
+          return String(n.label || '').toLowerCase().includes(q) || kindTag.includes(q);
+        });
+
+        if (filteredExecutors.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'executor-empty';
+          empty.textContent = allExecutors.length ? `No executors match "${query.trim()}"` : 'No executors';
+          executorDropdown.appendChild(empty);
+          activeOptionIdx = -1;
+          return;
+        }
+
+        filteredExecutors.forEach((n, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'executor-option' + (n.id === selectedExecutorId ? ' selected' : '');
+          btn.dataset.nodeId = n.id;
+          btn.setAttribute('role', 'option');
+          btn.setAttribute('aria-selected', n.id === selectedExecutorId ? 'true' : 'false');
+
+          const isCmd = n.kind === 'COMMAND_EXECUTOR';
+          const tag = document.createElement('span');
+          tag.className = 'executor-option-tag';
+          tag.style.color = isCmd ? 'var(--cmd)' : 'var(--qry)';
+          tag.style.borderColor = isCmd ? 'var(--cmd)' : 'var(--qry)';
+          tag.textContent = isCmd ? 'CMD' : 'QRY';
+
+          const name = document.createElement('span');
+          name.className = 'executor-option-name';
+          name.textContent = n.label;
+
+          btn.appendChild(tag);
+          btn.appendChild(name);
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            selectExecutorItem(n);
+          });
+          btn.addEventListener('mouseenter', () => {
+            activeOptionIdx = idx;
+            syncActiveOptionHighlight();
+          });
+          executorDropdown.appendChild(btn);
+        });
+
+        activeOptionIdx = q ? 0 : filteredExecutors.findIndex(n => n.id === selectedExecutorId);
+        syncActiveOptionHighlight();
+      }
+
+      function openExecutorDropdown(showAll) {
+        if (!executorDropdown || (executorSearchInput && executorSearchInput.disabled)) return;
+        const query = showAll ? '' : (executorSearchInput ? executorSearchInput.value : '');
+        renderExecutorDropdownOptions(query);
+        executorDropdown.classList.add('open');
+        if (executorPickerBtn) executorPickerBtn.setAttribute('aria-expanded', 'true');
+        if (executorSearchInput) executorSearchInput.setAttribute('aria-expanded', 'true');
+      }
+
+      function populateExecutorSelect(nodes, positions) {
+        closeExecutorDropdown();
+        allExecutors = (nodes || [])
+          .filter(n => n.kind === 'COMMAND_EXECUTOR' || n.kind === 'QUERY_EXECUTOR')
+          .sort((a, b) => {
+            const pa = positions && positions.get(a.id);
+            const pb = positions && positions.get(b.id);
+            if (pa && pb) {
+              if (Math.abs(pa.x - pb.x) > 1) return pa.x - pb.x;
+              if (Math.abs(pa.y - pb.y) > 1) return pa.y - pb.y;
+            }
+            return String(a.label || '').localeCompare(String(b.label || ''));
+          });
+
+        const selectedNode = allExecutors.find(n => n.id === selectedExecutorId);
+        if (!selectedNode) selectedExecutorId = '';
+
+        if (executorSearchInput) {
+          executorSearchInput.placeholder = allExecutors.length
+            ? `Search ${allExecutors.length} executors...`
+            : 'No executors';
+          executorSearchInput.value = selectedNode ? selectedNode.label : '';
+        }
+        updateClearBtnVisibility();
+        renderExecutorDropdownOptions('');
+      }
+
+      function focusNodeById(nodeId) {
+        if (!nodeId || !state.nodePositions) return;
+        const pos = state.nodePositions.get(nodeId);
+        if (!pos) return;
+
+        const rect = viewport.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+
+        const targetZoom = Math.max(state.zoom, 1.0);
+        const cx = pos.x + pos.w / 2;
+        const cy = pos.y + pos.h / 2;
+        const targetPanX = rect.width / 2 - cx * targetZoom;
+        const targetPanY = rect.height / 2 - cy * targetZoom;
+
+        state.nodeElements.forEach(el => el.classList.remove('focus-highlight'));
+        const targetEl = state.nodeElements.get(nodeId);
+        if (targetEl) {
+          targetEl.classList.add('focus-highlight');
+          if (focusHighlightTimer) clearTimeout(focusHighlightTimer);
+          focusHighlightTimer = setTimeout(() => {
+            targetEl.classList.remove('focus-highlight');
+          }, 1800);
+        }
+
+        if (focusAnimRaf && window.cancelAnimationFrame) {
+          window.cancelAnimationFrame(focusAnimRaf);
+          focusAnimRaf = 0;
+        }
+
+        const startZoom = state.zoom;
+        const startPanX = state.panX;
+        const startPanY = state.panY;
+        const duration = 260;
+        const raf = window.requestAnimationFrame;
+        const nowFn = (typeof performance !== 'undefined' && performance.now) ? () => performance.now() : () => Date.now();
+        const startTime = nowFn();
+
+        if (typeof raf === 'function' && (Math.abs(targetPanX - startPanX) > 2 || Math.abs(targetPanY - startPanY) > 2 || Math.abs(targetZoom - startZoom) > 0.01)) {
+          const stepFrame = () => {
+            const elapsed = Math.min(1, (nowFn() - startTime) / duration);
+            const ease = 1 - Math.pow(1 - elapsed, 3);
+            state.zoom = startZoom + (targetZoom - startZoom) * ease;
+            state.panX = startPanX + (targetPanX - startPanX) * ease;
+            state.panY = startPanY + (targetPanY - startPanY) * ease;
+            applyTransformNow();
+            if (elapsed < 1) {
+              focusAnimRaf = raf(stepFrame);
+            } else {
+              focusAnimRaf = 0;
+            }
+          };
+          focusAnimRaf = raf(stepFrame);
+        } else {
+          state.zoom = targetZoom;
+          state.panX = targetPanX;
+          state.panY = targetPanY;
+          applyTransformNow();
+        }
+      }
+
+      if (executorSearchInput) {
+        executorSearchInput.addEventListener('focus', () => {
+          const selectedNode = allExecutors.find(n => n.id === selectedExecutorId);
+          const matchesSelectedText = selectedNode && executorSearchInput.value === selectedNode.label;
+          if (typeof executorSearchInput.select === 'function') executorSearchInput.select();
+          openExecutorDropdown(Boolean(matchesSelectedText));
+        });
+        executorSearchInput.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const selectedNode = allExecutors.find(n => n.id === selectedExecutorId);
+          const matchesSelectedText = selectedNode && executorSearchInput.value === selectedNode.label;
+          if (!executorDropdown || !executorDropdown.classList.contains('open')) {
+            openExecutorDropdown(Boolean(matchesSelectedText));
+          }
+        });
+        executorSearchInput.addEventListener('input', () => {
+          updateClearBtnVisibility();
+          openExecutorDropdown(false);
+        });
+        executorSearchInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            if (!executorDropdown || !executorDropdown.classList.contains('open')) {
+              openExecutorDropdown(false);
+              return;
+            }
+            if (filteredExecutors.length > 0) {
+              activeOptionIdx = (activeOptionIdx + 1) % filteredExecutors.length;
+              syncActiveOptionHighlight();
+            }
+          } else if (ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            if (!executorDropdown || !executorDropdown.classList.contains('open')) {
+              openExecutorDropdown(false);
+              return;
+            }
+            if (filteredExecutors.length > 0) {
+              activeOptionIdx = activeOptionIdx <= 0 ? filteredExecutors.length - 1 : activeOptionIdx - 1;
+              syncActiveOptionHighlight();
+            }
+          } else if (ev.key === 'Enter') {
+            if (filteredExecutors.length > 0) {
+              ev.preventDefault();
+              const pickIdx = activeOptionIdx >= 0 && activeOptionIdx < filteredExecutors.length ? activeOptionIdx : 0;
+              selectExecutorItem(filteredExecutors[pickIdx]);
+            }
+          } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            closeExecutorDropdown();
+          }
+        });
+      }
+      if (executorClearBtn) {
+        executorClearBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          selectedExecutorId = '';
+          if (executorSearchInput) {
+            executorSearchInput.value = '';
+            if (typeof executorSearchInput.focus === 'function') executorSearchInput.focus();
+          }
+          updateClearBtnVisibility();
+          openExecutorDropdown(true);
+        });
+      }
+      if (executorPickerBtn) {
+        executorPickerBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (executorDropdown && executorDropdown.classList.contains('open')) {
+            closeExecutorDropdown();
+          } else {
+            openExecutorDropdown(true);
+            if (executorSearchInput && typeof executorSearchInput.focus === 'function') {
+              executorSearchInput.focus();
+            }
+          }
+        });
+      }
+      document.addEventListener('click', (ev) => {
+        if (executorPicker && !executorPicker.contains(ev.target)) {
+          closeExecutorDropdown();
+        }
+      });
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') closeExecutorDropdown();
+      });
 
       document.getElementById('btnForward').addEventListener('click', () => {
         state.mode = 'forward';
@@ -1931,7 +2428,9 @@
       }
 
       function setDiagramControlsEnabled(enabled) {
-        ['btnForward', 'btnRollback', 'btnZoomOut', 'btnZoomIn', 'btnFit', 'btnSaveHtml', 'btnSaveSvg'].forEach(id => {
+        if (!enabled) closeExecutorDropdown();
+        if (executorComboWrap) executorComboWrap.classList.toggle('disabled', !enabled);
+        ['btnForward', 'btnRollback', 'executorSearchInput', 'executorClearBtn', 'executorPickerBtn', 'btnZoomOut', 'btnZoomIn', 'btnFit', 'btnSaveHtml', 'btnSaveSvg'].forEach(id => {
           const el = document.getElementById(id);
           if (el) el.disabled = !enabled;
         });
@@ -1942,6 +2441,9 @@
         emptyState.style.display = 'none';
         if (legendEl) legendEl.style.display = 'none';
         validationErrorView.style.display = 'block';
+        state.nodePositions = new Map();
+        state.nodeElements = new Map();
+        populateExecutorSelect([], null);
         setDiagramControlsEnabled(false);
 
         const domainName = g && g.domainEntityName ? g.domainEntityName : 'DomainEntity';
@@ -2019,6 +2521,9 @@
           diagramStage.style.display = 'none';
           if (legendEl) legendEl.style.display = 'none';
           emptyState.style.display = 'flex';
+          state.nodePositions = new Map();
+          state.nodeElements = new Map();
+          populateExecutorSelect([], null);
           setDiagramControlsEnabled(false);
           if (g && g.domainEntityName) {
             document.getElementById('titleText').textContent = g.domainEntityName + ' — Saga Flow';
@@ -2045,6 +2550,9 @@
 
         const expanded = expandWithConditionDiamonds(g, isRollback);
         const { positions, layerRanges, bounds } = layoutLeftToRight(expanded.nodes, expanded.edges, isRollback);
+        state.nodePositions = positions;
+        state.nodeElements = new Map();
+        populateExecutorSelect(expanded.nodes, positions);
         const nodeById = new Map(expanded.nodes.map(n => [n.id, n]));
 
         const { routed, finalHeight } = routeAllEdges(expanded.edges, positions, nodeById, layerRanges, isRollback);
@@ -2187,10 +2695,12 @@
           const baseClass = node.kind === 'DECISION_DIAMOND' ? 'node-card diamond' : 'node-card';
           const group = svgEl('g', {
             class: nodeClickable ? `${baseClass} clickable` : baseClass,
+            'data-node-id': node.id,
             cursor: nodeClickable ? 'pointer' : 'default',
             transform: `translate(${pos.x}, ${pos.y})`,
             opacity: (isRollback && node.kind === 'QUERY_EXECUTOR') ? '0.48' : '1'
           });
+          state.nodeElements.set(node.id, group);
 
           if (node.kind === 'DECISION_DIAMOND') {
             const hw = pos.w / 2;
@@ -2443,6 +2953,21 @@
         if (stageClone) stageClone.style.transform = '';
         const tooltipClone = docClone.querySelector('#hoverTooltip');
         if (tooltipClone) tooltipClone.classList.remove('visible');
+        const pickerDropClone = docClone.querySelector('#executorDropdown');
+        if (pickerDropClone) {
+          pickerDropClone.classList.remove('open');
+          pickerDropClone.innerHTML = '';
+        }
+        const searchInputClone = docClone.querySelector('#executorSearchInput');
+        if (searchInputClone) {
+          searchInputClone.setAttribute('value', '');
+          searchInputClone.value = '';
+          searchInputClone.setAttribute('aria-expanded', 'false');
+        }
+        const clearBtnClone = docClone.querySelector('#executorClearBtn');
+        if (clearBtnClone) clearBtnClone.classList.remove('visible');
+        const pickerBtnClone = docClone.querySelector('#executorPickerBtn');
+        if (pickerBtnClone) pickerBtnClone.setAttribute('aria-expanded', 'false');
         const vpClone = docClone.querySelector('#viewport');
         if (vpClone) vpClone.classList.remove('panning');
         const refreshClone = docClone.querySelector('#btnRefresh');
@@ -2535,8 +3060,8 @@
         function resolveCursorMode(target) {
           if (isPanning) return 'grabbing';
           if (!target || typeof target.closest !== 'function') return 'default';
-          if (target.closest('.btn:disabled')) return 'wait';
-          if (target.closest('.btn:not(:disabled), .error-card.clickable, .node-card.clickable, .hook-chip.clickable, .edge-hit.clickable')) {
+          if (target.closest('.btn:disabled, .executor-icon-btn:disabled, .executor-search-input:disabled, .executor-combo-wrap.disabled')) return 'wait';
+          if (target.closest('.btn:not(:disabled), .executor-icon-btn:not(:disabled), .executor-option, .error-card.clickable, .node-card.clickable, .hook-chip.clickable, .edge-hit.clickable')) {
             return 'pointer';
           }
           return 'default';
