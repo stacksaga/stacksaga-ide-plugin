@@ -1,0 +1,2456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StackSaga Flow Diagram</title>
+  <style>
+    :root {
+      --bg: #1e1f22;
+      --surface: #2b2d30;
+      --surface-2: #313338;
+      --border: #3f4249;
+      --text: #dfe1e5;
+      --muted: #9da0a8;
+      --accent: #28b76b;
+      --cmd: #20c997;
+      --qry: #339af0;
+      --pre: #fab005;
+      --post: #ff922b;
+      --start: #51cf66;
+      --cond-bg: #352b16;
+      --cond-border: #fab005;
+      --cond-text: #ffd43b;
+      --edge: #7b8394;
+      --grid-dot: rgba(255,255,255,0.06);
+      --btn-hover-bg: rgba(40, 183, 107, 0.14);
+      --hover-glow: rgba(40, 183, 107, 0.34);
+      --cond-glow: rgba(250, 176, 5, 0.38);
+      --tooltip-bg: rgba(30, 31, 34, 0.96);
+      --tooltip-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+      --err: #f87171;
+      --err-bg: rgba(248, 113, 113, 0.11);
+      --err-border: rgba(248, 113, 113, 0.42);
+    }
+    body.light {
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --surface-2: #f1f3f6;
+      --border: #d8dce3;
+      --text: #1f2328;
+      --muted: #656d76;
+      --accent: #1d9a57;
+      --cmd: #0ca678;
+      --qry: #1c7ed6;
+      --pre: #d97706;
+      --post: #e8590c;
+      --start: #2b8a3e;
+      --cond-bg: #fff8e1;
+      --cond-border: #f59f00;
+      --cond-text: #9c5700;
+      --edge: #868e96;
+      --grid-dot: rgba(0,0,0,0.06);
+      --btn-hover-bg: rgba(29, 154, 87, 0.10);
+      --hover-glow: rgba(29, 154, 87, 0.28);
+      --cond-glow: rgba(245, 159, 0, 0.32);
+      --tooltip-bg: rgba(255, 255, 255, 0.98);
+      --tooltip-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
+      --err: #dc2626;
+      --err-bg: rgba(220, 38, 38, 0.08);
+      --err-border: rgba(220, 38, 38, 0.35);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      user-select: none;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .title-name {
+      font-weight: 700;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 27px;
+      padding: 0 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+    }
+    .btn,
+    .btn * {
+      cursor: pointer;
+    }
+    .btn svg {
+      pointer-events: none;
+    }
+    .btn:not(:disabled),
+    .btn:not(:disabled) * {
+      cursor: pointer !important;
+    }
+    .btn:not(:disabled):hover {
+      border-color: var(--accent);
+      background: var(--btn-hover-bg);
+      box-shadow: 0 2px 8px var(--hover-glow);
+      transform: translateY(-1px);
+    }
+    .btn:not(:disabled):active {
+      transform: translateY(0);
+    }
+    .btn:disabled,
+    .btn:disabled * {
+      opacity: 0.65;
+      cursor: wait !important;
+    }
+    .seg .btn {
+      border: 1px solid transparent;
+      background: transparent;
+      height: 23px;
+      color: var(--muted);
+    }
+    .seg .btn:not(.active):not(:disabled):hover {
+      background: var(--surface-2);
+      border-color: var(--border);
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+    }
+    .seg .btn.active {
+      background: var(--surface-2);
+      border-color: var(--border);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .seg .btn.active:not(:disabled):hover {
+      border-color: var(--accent);
+      box-shadow: 0 1px 6px var(--hover-glow);
+    }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .btn.primary:not(:disabled):hover {
+      background: var(--accent);
+      filter: brightness(1.08);
+      box-shadow: 0 3px 12px var(--hover-glow);
+    }
+    .zoom-readout {
+      min-width: 44px;
+      text-align: center;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--muted);
+    }
+    .viewport {
+      position: relative;
+      flex: 1;
+      overflow: hidden;
+      background-color: var(--bg);
+      background-image: radial-gradient(var(--grid-dot) 1.2px, transparent 1.2px);
+      background-size: 20px 20px;
+      isolation: isolate;
+      contain: strict;
+      cursor: grab;
+    }
+    .viewport.panning,
+    .viewport.panning * {
+      cursor: grabbing !important;
+    }
+    .diagram-stage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+      backface-visibility: hidden;
+    }
+    svg#diagramSvg {
+      display: block;
+      overflow: visible;
+    }
+    svg#diagramSvg text {
+      pointer-events: none;
+    }
+    .node-card {
+      cursor: default;
+    }
+    .node-card.clickable,
+    .node-card.clickable * {
+      cursor: pointer !important;
+    }
+    .node-card.clickable {
+      pointer-events: all;
+    }
+    .node-card .card-bg {
+      transition: stroke-width 0.14s ease, filter 0.14s ease, fill 0.14s ease;
+    }
+    .node-card .open-hint {
+      opacity: 0;
+      transition: opacity 0.14s ease;
+      pointer-events: none;
+    }
+    .node-card.clickable:hover:not(:has(.hook-chip.clickable:hover)) .card-bg {
+      stroke-width: 2.5;
+      filter: drop-shadow(0 0 8px var(--hover-glow)) brightness(1.08);
+    }
+    .node-card.diamond.clickable:hover .card-bg {
+      stroke-width: 2.7;
+      filter: drop-shadow(0 0 9px var(--cond-glow)) brightness(1.08);
+    }
+    .node-card.clickable:hover:not(:has(.hook-chip.clickable:hover)) .open-hint {
+      opacity: 1;
+    }
+    .hook-chip {
+      cursor: default;
+    }
+    .hook-chip.clickable,
+    .hook-chip.clickable * {
+      cursor: pointer !important;
+    }
+    .hook-chip.clickable {
+      pointer-events: all;
+    }
+    .hook-chip .hook-bg {
+      transition: stroke-width 0.12s ease, filter 0.12s ease, fill 0.12s ease;
+    }
+    .hook-chip.clickable:hover .hook-bg {
+      stroke-width: 2;
+      fill: var(--surface);
+      filter: drop-shadow(0 0 6px var(--cond-glow)) brightness(1.12);
+    }
+    .edge-hit {
+      cursor: default;
+    }
+    .edge-hit.clickable,
+    .edge-hit.clickable * {
+      cursor: pointer !important;
+    }
+    .edge-hit.clickable .edge-hit-path {
+      pointer-events: stroke;
+    }
+    .edge-hit.clickable .edge-pill {
+      pointer-events: all;
+    }
+    .edge-hit .edge-line {
+      transition: stroke-width 0.14s ease, filter 0.14s ease;
+    }
+    .edge-hit .edge-pill {
+      transition: stroke 0.14s ease, stroke-width 0.14s ease, filter 0.14s ease;
+    }
+    .edge-hit.clickable:hover .edge-line {
+      stroke-width: 2.8;
+      filter: drop-shadow(0 0 5px var(--hover-glow));
+    }
+    .edge-hit.clickable:hover .edge-pill {
+      stroke: var(--accent);
+      stroke-width: 1.7;
+      filter: brightness(1.1);
+    }
+    .hover-tooltip {
+      position: absolute;
+      left: 0;
+      top: 0;
+      z-index: 30;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.12s ease, transform 0.12s ease;
+      background: var(--tooltip-bg);
+      border: 1px solid var(--accent);
+      border-radius: 7px;
+      padding: 6px 10px;
+      box-shadow: var(--tooltip-shadow);
+      max-width: 290px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .hover-tooltip.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .hover-tooltip-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .hover-tooltip-tag {
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .hover-tooltip-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hover-tooltip-action {
+      font-size: 10.5px;
+      color: var(--accent);
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .legend {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+      flex-wrap: wrap;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+    .diamond-dot {
+      width: 9px;
+      height: 9px;
+      transform: rotate(45deg);
+      border-radius: 1px;
+      display: inline-block;
+    }
+    .empty-state {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .validation-error-view {
+      position: absolute;
+      inset: 0;
+      display: none;
+      overflow-y: auto;
+      padding: 28px;
+      background: var(--bg);
+      z-index: 25;
+      cursor: default;
+    }
+    .validation-error-shell {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .validation-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+    }
+    .validation-banner-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--err);
+      margin-bottom: 4px;
+    }
+    .validation-banner-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .validation-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .error-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+    }
+    .error-card.clickable,
+    .error-card.clickable * {
+      cursor: pointer !important;
+    }
+    .error-card.clickable:hover {
+      border-color: var(--err);
+      box-shadow: 0 3px 12px var(--err-bg);
+      transform: translateY(-1px);
+    }
+    .error-card-left {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .error-card-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .error-code-pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--err-bg);
+      color: var(--err);
+      border: 1px solid var(--err-border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .error-comp {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .error-msg {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .error-loc-pill {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 5px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="toolbar">
+      <div class="title-group">
+        <svg width="16" height="16" viewBox="85.1 442.5 125 125" fill="none">
+          <path transform="matrix(1,0,0,-1,101.189,537.5615)" d="M0 0C-2.563 0-4.642-2.08-4.642-4.642V-9.284C-4.642-14.414-.487-18.569 4.642-18.569H88.204C93.333-18.569 97.488-14.414 97.488-9.284V-4.642C97.488-2.08 95.408 0 92.846 0ZM-4.642 18.569C-6.316 18.593-7.874 17.713-8.718 16.268-9.562 14.821-9.562 13.033-8.718 11.587-7.874 10.141-6.316 9.261-4.642 9.285H97.488C99.163 9.261 100.72 10.141 101.563 11.587 102.408 13.033 102.408 14.821 101.563 16.268 100.72 17.713 99.162 18.593 97.488 18.569ZM0 46.423C-5.13 46.423-9.285 42.268-9.285 37.139-9.285 32.009-5.13 27.854 0 27.854H92.846C97.976 27.854 102.13 32.009 102.13 37.139 102.13 42.268 97.976 46.423 92.846 46.423ZM46.423 83.562C8.124 83.562-4.642 64.547-4.642 60.35-4.642 57.788-2.563 55.708 0 55.708H92.846C95.408 55.708 97.488 57.662 97.488 60.35 97.488 63.038 84.722 83.562 46.423 83.562" fill="#28B76B"/>
+        </svg>
+        <span id="titleText" class="title-name">StackSaga Flow</span>
+        <span id="versionBadge" class="badge" style="display:none"></span>
+        <span id="statsBadge" class="badge"></span>
+      </div>
+
+      <div class="controls">
+        <div class="seg" role="group" aria-label="Flow Mode">
+          <button id="btnForward" class="btn active" title="Show forward execution flow with condition diamonds">Forward Flow</button>
+          <button id="btnRollback" class="btn" title="Show LIFO reverse compensation flow and Query pruning">LIFO Rollback</button>
+        </div>
+
+        <div class="seg" role="group" aria-label="Diagram Theme">
+          <button id="btnThemeLight" class="btn" title="Switch diagram to Light theme">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+            Light
+          </button>
+          <button id="btnThemeDark" class="btn active" title="Switch diagram to Dark theme">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            Dark
+          </button>
+        </div>
+
+        <button id="btnZoomOut" class="btn" title="Zoom Out (-)">−</button>
+        <span id="zoomReadout" class="zoom-readout">100%</span>
+        <button id="btnZoomIn" class="btn" title="Zoom In (+)">+</button>
+        <button id="btnFit" class="btn" title="Fit diagram to screen">Fit</button>
+        <button id="btnRefresh" class="btn" title="Rescan code and update diagram">↻ Refresh</button>
+        <button id="btnSaveHtml" class="btn" title="Save standalone interactive HTML diagram">Save HTML</button>
+        <button id="btnSaveSvg" class="btn primary" title="Export diagram as SVG file">Save SVG</button>
+      </div>
+    </div>
+
+    <div id="viewport" class="viewport">
+      <div id="diagramStage" class="diagram-stage">
+        <svg id="diagramSvg" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrowForward" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--edge)" />
+            </marker>
+            <marker id="arrowCond" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--cond-border)" />
+            </marker>
+            <marker id="arrowRevert" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--post)" />
+            </marker>
+          </defs>
+          <g id="panZoomGroup">
+            <g id="edgesLayer"></g>
+            <g id="nodesLayer"></g>
+          </g>
+        </svg>
+      </div>
+
+      <div id="emptyState" class="empty-state">
+        <div>No Saga flow transitions found for this DomainEntity yet.</div>
+        <div style="font-size:12px">Add <code>SagaTemplate.init(...).startWith(...)</code> or executors implementing <code>doProcess</code>.</div>
+      </div>
+
+      <div id="validationErrorView" class="validation-error-view">
+        <div class="validation-error-shell">
+          <div class="validation-banner">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--err)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:1px">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            <div>
+              <div id="validationErrorTitle" class="validation-banner-title">Cannot build Saga Flow Diagram</div>
+              <div id="validationErrorSub" class="validation-banner-sub">Fix all compile-time and StackSaga validation errors below, then click ↻ Refresh.</div>
+            </div>
+          </div>
+          <div id="validationErrorList" class="validation-list"></div>
+        </div>
+      </div>
+
+      <div class="legend">
+        <span class="legend-item"><span class="dot" style="background:var(--start)"></span>Start</span>
+        <span class="legend-item"><span class="dot" style="background:var(--cmd)"></span>Command</span>
+        <span class="legend-item"><span class="dot" style="background:var(--qry)"></span>Query</span>
+        <span class="legend-item"><span class="diamond-dot" style="background:var(--cond-border)"></span>Condition (if/else)</span>
+        <span class="legend-item"><span class="dot" style="background:var(--pre)"></span>Pre-Revert</span>
+        <span class="legend-item"><span class="dot" style="background:var(--post)"></span>Post-Revert</span>
+        <span class="legend-item">Hover any highlighted component • Click to open code</span>
+      </div>
+
+      <div id="hoverTooltip" class="hover-tooltip" role="status" aria-live="polite">
+        <div class="hover-tooltip-head">
+          <span id="ttTag" class="hover-tooltip-tag"></span>
+          <span id="ttTitle" class="hover-tooltip-title"></span>
+        </div>
+        <div id="ttAction" class="hover-tooltip-action"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      const state = {
+        graph: null,
+        mode: 'forward', // 'forward' | 'rollback'
+        zoom: 1,
+        panX: 40,
+        panY: 36,
+        contentBounds: { width: 800, height: 500 },
+        themeOverride: null
+      };
+
+      const svg = document.getElementById('diagramSvg');
+      const diagramStage = document.getElementById('diagramStage');
+      const viewport = document.getElementById('viewport');
+      const panZoomGroup = document.getElementById('panZoomGroup');
+      const edgesLayer = document.getElementById('edgesLayer');
+      const nodesLayer = document.getElementById('nodesLayer');
+      const emptyState = document.getElementById('emptyState');
+      const validationErrorView = document.getElementById('validationErrorView');
+      const validationErrorTitle = document.getElementById('validationErrorTitle');
+      const validationErrorList = document.getElementById('validationErrorList');
+      const legendEl = document.querySelector('.legend');
+      const zoomReadout = document.getElementById('zoomReadout');
+      const btnThemeLight = document.getElementById('btnThemeLight');
+      const btnThemeDark = document.getElementById('btnThemeDark');
+      const hoverTooltip = document.getElementById('hoverTooltip');
+      const ttTag = document.getElementById('ttTag');
+      const ttTitle = document.getElementById('ttTitle');
+      const ttAction = document.getElementById('ttAction');
+      let activeHoverMeta = null;
+
+      function baseFileName(filePath) {
+        if (!filePath) return '';
+        const parts = String(filePath).split(/[\\/]/);
+        return parts[parts.length - 1] || '';
+      }
+
+      function positionTooltip(clientX, clientY) {
+        const rect = viewport.getBoundingClientRect();
+        const pad = 12;
+        const offsetX = 14;
+        const offsetY = 16;
+        const tw = hoverTooltip.offsetWidth || 220;
+        const th = hoverTooltip.offsetHeight || 48;
+
+        let x = clientX - rect.left + offsetX;
+        let y = clientY - rect.top + offsetY;
+        if (x + tw + pad > rect.width) x = Math.max(pad, clientX - rect.left - tw - offsetX);
+        if (y + th + pad > rect.height) y = Math.max(pad, clientY - rect.top - th - offsetY);
+
+        hoverTooltip.style.left = Math.round(x) + 'px';
+        hoverTooltip.style.top = Math.round(y) + 'px';
+      }
+
+      function showTooltip(meta, clientX, clientY) {
+        if (!meta) return;
+        activeHoverMeta = meta;
+        ttTag.textContent = meta.tag || 'NODE';
+        ttTag.style.color = meta.color || 'var(--accent)';
+        ttTitle.textContent = meta.title || '';
+        const fileBase = baseFileName(meta.filePath);
+        const loc = fileBase ? `${fileBase}${meta.lineNumber ? ':' + meta.lineNumber : ''}` : 'source file';
+        const canNavigate = Boolean(window.__stackSagaBridge && window.__stackSagaBridge.navigate);
+        ttAction.textContent = canNavigate ? `↗ Click to open ${loc}` : `Source: ${loc}`;
+        ttAction.style.color = meta.color || 'var(--accent)';
+        hoverTooltip.style.borderColor = meta.color || 'var(--accent)';
+        hoverTooltip.classList.add('visible');
+        positionTooltip(clientX, clientY);
+      }
+
+      function hideTooltip() {
+        activeHoverMeta = null;
+        hoverTooltip.classList.remove('visible');
+      }
+
+      function appendOpenHint(parent, x, y, color, compact) {
+        const hint = svgEl('g', { class: 'open-hint' });
+        const label = compact ? '↗' : '↗ Open';
+        const w = compact ? 20 : 48;
+        hint.appendChild(svgEl('rect', {
+          x, y, width: w, height: 16, rx: 4,
+          fill: 'var(--surface-2)',
+          stroke: color,
+          'stroke-width': 1
+        }));
+        hint.appendChild(svgEl('text', {
+          x: x + w / 2,
+          y: y + 11.5,
+          'text-anchor': 'middle',
+          fill: color,
+          'font-size': 9.5,
+          'font-weight': 700,
+          'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+        }, label));
+        parent.appendChild(hint);
+      }
+
+      /** Renders the matching StackSaga Start / Command / Query 16x16 icon inside the card header. */
+      function appendNodeTypeIcon(parent, kind, x, y, color) {
+        const iconG = svgEl('g', { transform: `translate(${x}, ${y})` });
+        if (kind === 'START_ENTRY') {
+          iconG.appendChild(svgEl('circle', {
+            cx: 8, cy: 8, r: 6,
+            fill: color, 'fill-opacity': 0.16,
+            stroke: color, 'stroke-width': 1.3
+          }));
+          iconG.appendChild(svgEl('path', {
+            d: 'M6.5 5.2L11.2 8L6.5 10.8V5.2Z',
+            fill: color
+          }));
+        } else if (kind === 'COMMAND_EXECUTOR') {
+          iconG.appendChild(svgEl('rect', {
+            x: 1.5, y: 1.5, width: 13, height: 13, rx: 3,
+            fill: color, 'fill-opacity': 0.16,
+            stroke: color, 'stroke-width': 1.2
+          }));
+          iconG.appendChild(svgEl('path', {
+            d: 'M4.5 6H11.5M11.5 6L9.5 4M11.5 6L9.5 8',
+            fill: 'none', stroke: color, 'stroke-width': 1.3,
+            'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+          }));
+          iconG.appendChild(svgEl('path', {
+            d: 'M11.5 10H4.5M4.5 10L6.5 8M4.5 10L6.5 12',
+            fill: 'none', stroke: color, 'stroke-width': 1.3,
+            'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+          }));
+        } else {
+          iconG.appendChild(svgEl('rect', {
+            x: 1.5, y: 1.5, width: 13, height: 13, rx: 3,
+            fill: color, 'fill-opacity': 0.16,
+            stroke: color, 'stroke-width': 1.2
+          }));
+          iconG.appendChild(svgEl('circle', { cx: 5, cy: 8, r: 1.4, fill: color }));
+          iconG.appendChild(svgEl('path', {
+            d: 'M6.6 8H11.5M11.5 8L9.3 5.8M11.5 8L9.3 10.2',
+            fill: 'none', stroke: color, 'stroke-width': 1.4,
+            'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+          }));
+        }
+        parent.appendChild(iconG);
+      }
+
+      function bindClickableHover(el, meta, fallbackParentMeta) {
+        el.addEventListener('mouseenter', (ev) => {
+          ev.stopPropagation();
+          showTooltip(meta, ev.clientX, ev.clientY);
+        });
+        el.addEventListener('mousemove', (ev) => {
+          ev.stopPropagation();
+          if (activeHoverMeta === meta) positionTooltip(ev.clientX, ev.clientY);
+        });
+        el.addEventListener('mouseleave', (ev) => {
+          ev.stopPropagation();
+          if (fallbackParentMeta) {
+            showTooltip(fallbackParentMeta, ev.clientX, ev.clientY);
+          } else {
+            hideTooltip();
+          }
+        });
+      }
+
+      function palette() {
+        const cs = getComputedStyle(document.body);
+        const g = name => cs.getPropertyValue(name).trim();
+        return {
+          bg: g('--bg'),
+          surface: g('--surface'),
+          surface2: g('--surface-2'),
+          border: g('--border'),
+          text: g('--text'),
+          muted: g('--muted'),
+          accent: g('--accent'),
+          cmd: g('--cmd'),
+          qry: g('--qry'),
+          pre: g('--pre'),
+          post: g('--post'),
+          start: g('--start'),
+          condBg: g('--cond-bg'),
+          condBorder: g('--cond-border'),
+          condText: g('--cond-text'),
+          edge: g('--edge')
+        };
+      }
+
+      let panZoomRaf = 0;
+      let lastSvgScaleKey = '';
+
+      function applyTransformNow() {
+        const b = state.contentBounds;
+        const bw = Math.max(1, Math.ceil(b.width || 800));
+        const bh = Math.max(1, Math.ceil(b.height || 500));
+        const scaleKey = `${bw}x${bh}@${state.zoom.toFixed(4)}`;
+        if (scaleKey !== lastSvgScaleKey) {
+          lastSvgScaleKey = scaleKey;
+          svg.setAttribute('viewBox', `0 0 ${bw} ${bh}`);
+          svg.setAttribute('width', String(Math.max(1, Math.round(bw * state.zoom))));
+          svg.setAttribute('height', String(Math.max(1, Math.round(bh * state.zoom))));
+          panZoomGroup.setAttribute('transform', 'translate(0, 0) scale(1)');
+        }
+        const tx = Math.round(state.panX);
+        const ty = Math.round(state.panY);
+        diagramStage.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+        zoomReadout.textContent = Math.round(state.zoom * 100) + '%';
+      }
+
+      function applyTransform() {
+        if (panZoomRaf) return;
+        const raf = window.requestAnimationFrame;
+        if (typeof raf === 'function') {
+          panZoomRaf = raf(() => {
+            panZoomRaf = 0;
+            applyTransformNow();
+          });
+        } else {
+          applyTransformNow();
+        }
+      }
+
+      function setZoom(nextZoom, centerX, centerY) {
+        const clamped = Math.max(0.25, Math.min(2.5, nextZoom));
+        if (centerX != null && centerY != null) {
+          const factor = clamped / state.zoom;
+          state.panX = centerX - (centerX - state.panX) * factor;
+          state.panY = centerY - (centerY - state.panY) * factor;
+        }
+        state.zoom = clamped;
+        applyTransformNow();
+      }
+
+      function fitToViewport() {
+        const rect = viewport.getBoundingClientRect();
+        const b = state.contentBounds;
+        if (!rect.width || !rect.height || !b.width || !b.height) return;
+        const pad = 44;
+        const zx = (rect.width - pad * 2) / b.width;
+        const zy = (rect.height - pad * 2) / b.height;
+        state.zoom = Math.max(0.32, Math.min(1.1, Math.min(zx, zy)));
+        state.panX = 32;
+        state.panY = Math.max(24, (rect.height - b.height * state.zoom) / 2);
+        applyTransformNow();
+      }
+
+      // Pan & Zoom interactions
+      let isPanning = false;
+      let panStart = { x: 0, y: 0 };
+
+      viewport.addEventListener('mousedown', (e) => {
+        if (e.target.closest('#validationErrorView, .node-card.clickable, .hook-chip.clickable, .edge-hit.clickable')) return;
+        hideTooltip();
+        isPanning = true;
+        viewport.classList.add('panning');
+        panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
+      });
+      viewport.addEventListener('mouseleave', hideTooltip);
+      window.addEventListener('mousemove', (e) => {
+        if (!isPanning) return;
+        state.panX = e.clientX - panStart.x;
+        state.panY = e.clientY - panStart.y;
+        applyTransform();
+      });
+      window.addEventListener('mouseup', () => {
+        if (!isPanning) return;
+        isPanning = false;
+        viewport.classList.remove('panning');
+        if (panZoomRaf && window.cancelAnimationFrame) {
+          window.cancelAnimationFrame(panZoomRaf);
+          panZoomRaf = 0;
+        }
+        applyTransformNow();
+      });
+      viewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        hideTooltip();
+        const rect = viewport.getBoundingClientRect();
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        const step = e.deltaY < 0 ? 1.12 : 0.89;
+        setZoom(state.zoom * step, cx, cy);
+      }, { passive: false });
+
+      document.getElementById('btnZoomIn').addEventListener('click', () => {
+        const r = viewport.getBoundingClientRect();
+        setZoom(state.zoom * 1.18, r.width / 2, r.height / 2);
+      });
+      document.getElementById('btnZoomOut').addEventListener('click', () => {
+        const r = viewport.getBoundingClientRect();
+        setZoom(state.zoom * 0.85, r.width / 2, r.height / 2);
+      });
+      document.getElementById('btnFit').addEventListener('click', fitToViewport);
+
+      document.getElementById('btnForward').addEventListener('click', () => {
+        state.mode = 'forward';
+        document.getElementById('btnForward').classList.add('active');
+        document.getElementById('btnRollback').classList.remove('active');
+        renderGraph();
+        fitToViewport();
+      });
+      document.getElementById('btnRollback').addEventListener('click', () => {
+        state.mode = 'rollback';
+        document.getElementById('btnRollback').classList.add('active');
+        document.getElementById('btnForward').classList.remove('active');
+        renderGraph();
+        fitToViewport();
+      });
+
+      function applyTheme(isLight) {
+        const light = Boolean(isLight);
+        document.body.classList.toggle('light', light);
+        btnThemeLight.classList.toggle('active', light);
+        btnThemeDark.classList.toggle('active', !light);
+      }
+
+      function setUserTheme(isLight) {
+        state.themeOverride = isLight ? 'light' : 'dark';
+        applyTheme(isLight);
+        if (state.graph) renderGraph();
+      }
+
+      btnThemeLight.addEventListener('click', () => setUserTheme(true));
+      btnThemeDark.addEventListener('click', () => setUserTheme(false));
+      document.getElementById('btnRefresh').addEventListener('click', () => {
+        const btn = document.getElementById('btnRefresh');
+        btn.textContent = '↻ Refreshing...';
+        btn.disabled = true;
+        const done = () => {
+          btn.textContent = '↻ Refresh';
+          btn.disabled = false;
+        };
+        if (window.__stackSagaBridge && window.__stackSagaBridge.refresh) {
+          Promise.resolve(window.__stackSagaBridge.refresh()).finally(done);
+        } else {
+          done();
+        }
+      });
+      document.getElementById('btnSaveHtml').addEventListener('click', exportHtml);
+      document.getElementById('btnSaveSvg').addEventListener('click', exportSvg);
+
+      function navigateTo(filePath, lineNumber) {
+        if (!filePath) return;
+        if (window.__stackSagaBridge && window.__stackSagaBridge.navigate) {
+          window.__stackSagaBridge.navigate(filePath, lineNumber || 1);
+        }
+      }
+
+      function svgEl(tag, attrs, text) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        if (attrs) {
+          Object.entries(attrs).forEach(([k, v]) => {
+            if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+          });
+        }
+        if (text !== undefined && text !== null) el.textContent = String(text);
+        return el;
+      }
+
+      /**
+       * Expand raw graph edges that carry if/else/switch conditions into explicit
+       * standard flowchart DECISION_DIAMOND nodes so branches are visually clear.
+       */
+      function expandWithConditionDiamonds(rawGraph, isRollback) {
+        if (isRollback) {
+          return {
+            nodes: rawGraph.nodes.map(n => ({ ...n })),
+            edges: rawGraph.edges.map(e => ({ ...e }))
+          };
+        }
+
+        const nodes = rawGraph.nodes.map(n => ({ ...n }));
+        const outBySource = new Map();
+        rawGraph.edges.forEach(e => {
+          if (!outBySource.has(e.sourceId)) outBySource.set(e.sourceId, []);
+          outBySource.get(e.sourceId).push(e);
+        });
+
+        const expandedEdges = [];
+        let diamondSeq = 0;
+        const nodeById = new Map(nodes.map(n => [n.id, n]));
+
+        for (const [sourceId, list] of outBySource.entries()) {
+          const conditional = list.filter(e => Boolean(e.conditionLabel));
+          const unconditional = list.filter(e => !e.conditionLabel);
+
+          unconditional.forEach(e => expandedEdges.push({ ...e }));
+
+          if (conditional.length === 0) continue;
+
+          const srcNode = nodeById.get(sourceId);
+          const isSwitchStyle = conditional.some(e => e.conditionLabel.startsWith('case ') || e.conditionLabel === 'default');
+
+          if (isSwitchStyle) {
+            const orderedCases = [...conditional].sort((a, b) => (a.lineNumber || 0) - (b.lineNumber || 0));
+            const switchExpr = orderedCases.find(e => e.switchExpression)?.switchExpression;
+            const dId = `diamond:${++diamondSeq}:${sourceId}`;
+            nodes.push({
+              id: dId,
+              label: switchExpr ? `switch (${switchExpr})` : 'switch',
+              kind: 'DECISION_DIAMOND',
+              filePath: srcNode?.filePath || orderedCases[0].filePath,
+              lineNumber: orderedCases[0].lineNumber
+            });
+            expandedEdges.push({
+              id: `de_in_${dId}`,
+              sourceId,
+              targetId: dId,
+              eventName: null,
+              branchLabel: null,
+              executionMode: 'SYNC_CONTINUOUS',
+              isPauseResumeTransition: false,
+              filePath: srcNode?.filePath,
+              lineNumber: srcNode?.lineNumber || 1
+            });
+            orderedCases.forEach((e, idx) => {
+              expandedEdges.push({
+                ...e,
+                sourceId: dId,
+                branchLabel: `${idx + 1}. ${e.conditionLabel}`,
+                branchPort: idx === 0 ? 'right' : 'bottom'
+              });
+            });
+          } else {
+            // Standard if / else-if / else chain using Decision Diamonds
+            const nonElse = conditional.filter(e => e.conditionLabel !== 'else');
+            const elseEdges = conditional.filter(e => e.conditionLabel === 'else');
+
+            if (nonElse.length === 0) {
+              elseEdges.forEach(e => expandedEdges.push({ ...e, branchLabel: 'else' }));
+              continue;
+            }
+
+            let prevId = sourceId;
+            let prevPort = 'right';
+
+            nonElse.forEach((ifEdge, idx) => {
+              const dId = `diamond:${++diamondSeq}:${sourceId}`;
+              nodes.push({
+                id: dId,
+                label: ifEdge.conditionLabel,
+                kind: 'DECISION_DIAMOND',
+                filePath: ifEdge.filePath,
+                lineNumber: ifEdge.lineNumber
+              });
+
+              expandedEdges.push({
+                id: `de_link_${dId}`,
+                sourceId: prevId,
+                targetId: dId,
+                eventName: null,
+                branchLabel: idx === 0 ? null : 'False',
+                branchPort: prevPort,
+                executionMode: 'SYNC_CONTINUOUS',
+                isPauseResumeTransition: false,
+                filePath: ifEdge.filePath,
+                lineNumber: ifEdge.lineNumber
+              });
+
+              // True branch out of this diamond
+              expandedEdges.push({
+                ...ifEdge,
+                sourceId: dId,
+                branchLabel: 'True',
+                branchPort: 'right'
+              });
+
+              prevId = dId;
+              prevPort = 'bottom';
+            });
+
+            // Remaining else edge(s) connect from the last diamond's False (bottom) port
+            elseEdges.forEach(elseEdge => {
+              expandedEdges.push({
+                ...elseEdge,
+                sourceId: prevId,
+                branchLabel: 'False (else)',
+                branchPort: 'bottom'
+              });
+            });
+          }
+        }
+
+        return { nodes, edges: expandedEdges };
+      }
+
+      const _measureCanvas = document.createElement('canvas');
+      const _measureCtx = _measureCanvas.getContext('2d');
+
+      function measureTextWidth(text, font) {
+        if (!_measureCtx) return String(text || '').length * 6.8;
+        _measureCtx.font = font;
+        return _measureCtx.measureText(String(text || '')).width;
+      }
+
+      function nodeKindBadge(node, isRollback) {
+        const base = node.kind === 'START_ENTRY' ? 'START' :
+                     node.kind === 'COMMAND_EXECUTOR'
+                       ? (node.runtime === 'REACTIVE' ? 'CMD • REACTIVE' : 'CMD')
+                       : (node.runtime === 'REACTIVE' ? 'QRY • REACTIVE' : 'QRY');
+        return (isRollback && node.kind === 'QUERY_EXECUTOR') ? `${base} • PRUNED` : base;
+      }
+
+      function formatNodeSubtitle(node) {
+        if (node.executeFor) {
+          const s = `service: ${node.executeFor}`;
+          return s.length > 26 ? s.slice(0, 23) + '...' : s;
+        }
+        const qn = String(node.qualifiedName || '').trim();
+        if (!qn) return '';
+        const dotIdx = qn.lastIndexOf('.');
+        if (dotIdx <= 0) return '';
+        const pkg = qn.slice(0, dotIdx);
+        const tail = pkg.split('.').slice(-2).join('.');
+        return tail.length > 24 ? tail.slice(0, 21) + '...' : tail;
+      }
+
+      function getDiamondLines(node) {
+        const text = String(node.label || '');
+        return wrapLines(text.startsWith('switch') ? text : text + ' ?', 16, 2);
+      }
+
+      function estimateEdgePillWidth(e, isRollback) {
+        if (isRollback) return 94;
+        let w = 0;
+        if (e.branchLabel) {
+          w = Math.max(w, Math.min(180, Math.max(46, e.branchLabel.length * 6.5 + 14)));
+        }
+        const modeTag = e.executionMode === 'ASYNC_PAUSED' ? 'ASYNC • PAUSE' :
+                        e.executionMode === 'SYNC_PAUSED' ? 'PAUSE' : '';
+        const evLabel = [e.eventName, modeTag].filter(Boolean).join(' • ');
+        if (evLabel) {
+          w = Math.max(w, Math.min(200, Math.max(54, evLabel.length * 5.9 + 14)));
+        }
+        return w;
+      }
+
+      function computeNodeSize(node, isRollback, portCounts) {
+        const inC = portCounts?.inCount || 0;
+        const outC = portCounts?.outCount || 0;
+        const multiPortMinH = Math.max(inC, outC) > 1 ? Math.max(inC, outC) * 24 + 16 : 0;
+
+        if (node.kind === 'TERMINAL_COMPLETED') {
+          const h = Math.max(38, multiPortMinH);
+          return { w: 126, h, baseH: h, sub: '' };
+        }
+        if (node.kind === 'DECISION_DIAMOND') {
+          const lines = getDiamondLines(node);
+          const monoFont = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+          const maxLineW = Math.max(...lines.map(l => measureTextWidth(l, monoFont)));
+          const w = Math.max(114, Math.min(176, Math.ceil(maxLineW + 46)));
+          const h = Math.max(lines.length > 1 ? 80 : 66, multiPortMinH);
+          return { w, h, baseH: h, sub: '', lines };
+        }
+
+        const badge = nodeKindBadge(node, isRollback);
+        const title = node.label.length > 32 ? node.label.slice(0, 29) + '...' : node.label;
+        const sub = formatNodeSubtitle(node);
+        const monoFont = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        const badgeFont = '700 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        const titleFont = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif';
+
+        const badgeRowW = 20 + measureTextWidth(badge, badgeFont) + (node.filePath ? 52 : 6);
+        const titleW = measureTextWidth(title, titleFont);
+        const subW = sub ? measureTextWidth(sub, monoFont) : 0;
+
+        const allHooks = [...(node.preHooks || []), ...(node.postHooks || [])];
+        let hooksW = 0;
+        if (allHooks.length > 0) {
+          allHooks.slice(0, 2).forEach((hook, i) => {
+            const prefix = hook.category === 'PRE' ? 'PRE: ' : 'POST: ';
+            const hLabel = prefix + (hook.className.length > 11 ? hook.className.slice(0, 9) + '..' : hook.className);
+            const hw = Math.min(98, Math.ceil(measureTextWidth(hLabel, '600 9px ui-monospace, monospace') + 12));
+            hooksW += hw + (i > 0 ? 5 : 0);
+          });
+          if (allHooks.length > 2) hooksW += 22;
+        }
+
+        const contentW = Math.max(badgeRowW, titleW, subW, hooksW);
+        const w = Math.max(122, Math.min(264, Math.ceil(contentW + 20)));
+        const baseH = sub ? 55 : 43;
+        const h = Math.max(baseH + (allHooks.length > 0 ? 28 : 0), multiPortMinH);
+        return { w, h, baseH, sub, title, badge };
+      }
+
+      /**
+       * Left-to-Right (LR) Layered Graph Layout:
+       * Dynamic compact node widths, crossing-minimized row order, and congestion-aware column gaps.
+       */
+      function layoutLeftToRight(nodes, edges, isRollback) {
+        const nodeMap = new Map(nodes.map(n => [n.id, n]));
+        const outMap = new Map(nodes.map(n => [n.id, []]));
+        const inEdges = new Map(nodes.map(n => [n.id, []]));
+        const inDeg = new Map(nodes.map(n => [n.id, 0]));
+
+        edges.forEach(e => {
+          if (nodeMap.has(e.sourceId) && nodeMap.has(e.targetId)) {
+            outMap.get(e.sourceId).push(e.targetId);
+            inEdges.get(e.targetId).push(e);
+            inDeg.set(e.targetId, (inDeg.get(e.targetId) || 0) + 1);
+          }
+        });
+
+        const layerOf = new Map();
+        const roots = nodes.filter(n => n.kind === 'START_ENTRY' || (inDeg.get(n.id) || 0) === 0);
+        const queue = (roots.length ? roots : nodes.slice(0, 1)).map(n => n.id);
+        queue.forEach(id => layerOf.set(id, 0));
+
+        const visitCount = new Map();
+        while (queue.length) {
+          const cur = queue.shift();
+          const curLayer = layerOf.get(cur) || 0;
+          for (const nxt of (outMap.get(cur) || [])) {
+            const seen = (visitCount.get(`${cur}->${nxt}`) || 0) + 1;
+            if (seen > 2) continue;
+            visitCount.set(`${cur}->${nxt}`, seen);
+            const candidateLayer = curLayer + 1;
+            if (!layerOf.has(nxt) || (candidateLayer > layerOf.get(nxt) && candidateLayer <= nodes.length)) {
+              layerOf.set(nxt, candidateLayer);
+              queue.push(nxt);
+            }
+          }
+        }
+        nodes.forEach(n => {
+          if (!layerOf.has(n.id)) layerOf.set(n.id, 0);
+        });
+
+        const layers = new Map();
+        const nodeIndexMap = new Map(nodes.map((n, i) => [n.id, i]));
+        nodes.forEach(n => {
+          const l = layerOf.get(n.id);
+          if (!layers.has(l)) layers.set(l, []);
+          layers.get(l).push(n);
+        });
+
+        const sortedLayerKeys = Array.from(layers.keys()).sort((a, b) => a - b);
+
+        // Sort nodes inside each layer by parent barycenter + branch bias (True above False)
+        const orderPosOf = new Map();
+        sortedLayerKeys.forEach(l => {
+          const list = layers.get(l);
+          if (l === 0) {
+            list.sort((a, b) => {
+              if (a.kind === 'START_ENTRY' && b.kind !== 'START_ENTRY') return -1;
+              if (b.kind === 'START_ENTRY' && a.kind !== 'START_ENTRY') return 1;
+              return (nodeIndexMap.get(a.id) || 0) - (nodeIndexMap.get(b.id) || 0);
+            });
+          } else {
+            list.sort((a, b) => {
+              const score = (node) => {
+                const inc = (inEdges.get(node.id) || []).filter(e => (layerOf.get(e.sourceId) || 0) < l);
+                if (inc.length === 0) return (nodeIndexMap.get(node.id) || 0) + 1000;
+                let sum = 0;
+                inc.forEach(e => {
+                  const pPos = orderPosOf.get(e.sourceId) ?? 0;
+                  const bias = e.branchPort === 'bottom' ? 0.55 : (e.branchPort === 'right' ? -0.35 : 0);
+                  sum += pPos + bias;
+                });
+                return sum / inc.length;
+              };
+              const diff = score(a) - score(b);
+              return Math.abs(diff) > 0.001 ? diff : ((nodeIndexMap.get(a.id) || 0) - (nodeIndexMap.get(b.id) || 0));
+            });
+          }
+          list.forEach((n, idx) => orderPosOf.set(n.id, idx));
+        });
+
+        // Count forward incoming/outgoing ports per node so multi-edge targets resize automatically
+        const portCountsMap = new Map(nodes.map(n => [n.id, { inCount: 0, outCount: 0 }]));
+        edges.forEach(e => {
+          const sl = layerOf.get(e.sourceId);
+          const tl = layerOf.get(e.targetId);
+          if (sl == null || tl == null || tl <= sl) return;
+          const srcNode = nodeMap.get(e.sourceId);
+          const isBottom = !isRollback && srcNode?.kind === 'DECISION_DIAMOND' && e.branchPort === 'bottom';
+          if (isRollback) {
+            portCountsMap.get(e.targetId).outCount++;
+            portCountsMap.get(e.sourceId).inCount++;
+          } else {
+            if (!isBottom) portCountsMap.get(e.sourceId).outCount++;
+            portCountsMap.get(e.targetId).inCount++;
+          }
+        });
+
+        const sizes = new Map(nodes.map(n => [n.id, computeNodeSize(n, isRollback, portCountsMap.get(n.id))]));
+
+        // Congestion + pill-width-aware gap between adjacent columns
+        const colGapMap = new Map();
+        sortedLayerKeys.forEach(l => {
+          let crossingEdges = 0;
+          let maxDirectPillW = 0;
+          edges.forEach(e => {
+            const sl = layerOf.get(e.sourceId);
+            const tl = layerOf.get(e.targetId);
+            if (sl != null && tl != null && tl > l && sl <= l) {
+              crossingEdges++;
+              if (sl === l || tl === l + 1) {
+                maxDirectPillW = Math.max(maxDirectPillW, estimateEdgePillWidth(e, isRollback));
+              }
+            }
+          });
+          colGapMap.set(l, Math.max(114, Math.min(280, Math.max(maxDirectPillW + 34, 82 + crossingEdges * 26))));
+        });
+
+        const rowGap = 48;
+        const positions = new Map();
+        const layerRanges = new Map();
+
+        let curX = 24;
+        const yCenters = new Map();
+
+        sortedLayerKeys.forEach(l => {
+          const list = layers.get(l);
+          const colW = Math.max(...list.map(n => sizes.get(n.id).w));
+
+          // Target Y from parent positions so straight branches align horizontally
+          let cursorY = 32;
+          list.forEach((n, idx) => {
+            const sz = sizes.get(n.id);
+            let desiredY = cursorY;
+            if (l > 0) {
+              const inc = (inEdges.get(n.id) || []).filter(e => (layerOf.get(e.sourceId) || 0) < l);
+              if (inc.length > 0) {
+                const avgCenter = inc.reduce((acc, e) => {
+                  const pCenter = yCenters.get(e.sourceId) ?? cursorY;
+                  const branchShift = e.branchPort === 'bottom' ? 56 : 0;
+                  return acc + pCenter + branchShift;
+                }, 0) / inc.length;
+                desiredY = avgCenter - sz.h / 2;
+              }
+            }
+            const placedY = Math.max(cursorY, desiredY);
+            yCenters.set(n.id, placedY + sz.h / 2);
+            const x = curX + (colW - sz.w) / 2;
+            positions.set(n.id, {
+              x, y: placedY, w: sz.w, h: sz.h, baseH: sz.baseH,
+              sub: sz.sub, title: sz.title, badge: sz.badge, lines: sz.lines,
+              layer: l, rowIndex: idx
+            });
+            cursorY = placedY + sz.h + rowGap;
+          });
+
+          layerRanges.set(l, {
+            minX: curX,
+            maxX: curX + colW,
+            colW
+          });
+          curX += colW + (colGapMap.get(l) || 96);
+        });
+
+        // Vertically center columns globally with clean top padding
+        let globalMinY = Infinity;
+        let globalMaxY = -Infinity;
+        positions.forEach(p => {
+          if (p.y < globalMinY) globalMinY = p.y;
+          if (p.y + p.h > globalMaxY) globalMaxY = p.y + p.h;
+        });
+        if (!isFinite(globalMinY)) { globalMinY = 0; globalMaxY = 200; }
+        const shiftY = 38 - globalMinY;
+        positions.forEach(p => { p.y += shiftY; });
+
+        return {
+          positions,
+          layerRanges,
+          sortedLayerKeys,
+          bounds: { width: curX + 24, height: (globalMaxY - globalMinY) + 84 }
+        };
+      }
+
+      function wrapLines(text, maxChars, maxLines) {
+        const clean = String(text || '').trim();
+        if (clean.length <= maxChars) return [clean];
+        const words = clean.split(/(\s+|(?=[.&|]))/);
+        const lines = [];
+        let current = '';
+        for (const w of words) {
+          if ((current + w).length <= maxChars) {
+            current += w;
+          } else {
+            if (current) lines.push(current.trim());
+            current = w;
+            if (lines.length >= maxLines - 1) break;
+          }
+        }
+        if (current) lines.push(current.trim());
+        if (lines.length > maxLines) lines.length = maxLines;
+        const last = lines[lines.length - 1];
+        if (last.length > maxChars) {
+          lines[lines.length - 1] = last.slice(0, maxChars - 3) + '...';
+        }
+        return lines;
+      }
+
+      function boxesOverlap(a, b, pad) {
+        const p = pad || 0;
+        return !(a.x + a.w + p <= b.x || b.x + b.w + p <= a.x || a.y + a.h + p <= b.y || b.y + b.h + p <= a.y);
+      }
+
+      function segmentIntersectsBox(seg, box, pad) {
+        const p = pad || 0;
+        const minX = Math.min(seg.x1, seg.x2);
+        const maxX = Math.max(seg.x1, seg.x2);
+        const minY = Math.min(seg.y1, seg.y2);
+        const maxY = Math.max(seg.y1, seg.y2);
+        return !(maxX + p <= box.x || minX - p >= box.x + box.w || maxY + p <= box.y || minY - p >= box.y + box.h);
+      }
+
+      /**
+       * Computes non-overlapping orthogonal edge routes, bypass-first port ordering,
+       * generous port spacing on multi-input targets, per-gap X channels, and segment-aware label placement.
+       */
+      function routeAllEdges(edges, positions, nodeById, layerRanges, isRollback) {
+        const validEdges = edges.filter(e => positions.has(e.sourceId) && positions.has(e.targetId));
+        const allPositionsList = Array.from(positions.values());
+
+        // 1. Determine obstacle bypass lanes BEFORE port ordering so incoming ports sort by approach Y
+        const bypassInfo = new Map();
+        const usedBypassTracks = [];
+
+        validEdges.forEach((edge, idx) => {
+          const srcPos = positions.get(edge.sourceId);
+          const dstPos = positions.get(edge.targetId);
+          const srcNode = nodeById.get(edge.sourceId);
+          if (dstPos.layer <= srcPos.layer) return;
+
+          const span = dstPos.layer - srcPos.layer;
+          if (span <= 1) return;
+
+          const isBottom = !isRollback && srcNode?.kind === 'DECISION_DIAMOND' && edge.branchPort === 'bottom';
+          const approxStartY = isBottom ? (srcPos.y + srcPos.h) : (srcPos.y + srcPos.h / 2);
+          const approxEndY = dstPos.y + dstPos.h / 2;
+
+          const interNodes = allPositionsList.filter(p => p.layer > srcPos.layer && p.layer < dstPos.layer);
+          const bandMinY = Math.min(approxStartY, approxEndY) - 18;
+          const bandMaxY = Math.max(approxStartY, approxEndY) + (isBottom ? 44 : 18);
+          const blocking = interNodes.filter(p => !(p.y + p.h < bandMinY || p.y > bandMaxY));
+
+          if (blocking.length > 0) {
+            const allMinY = Math.min(...interNodes.map(p => p.y));
+            const allMaxY = Math.max(...interNodes.map(p => p.y + p.h));
+            const midY = (approxStartY + approxEndY) / 2;
+            // Diamond bottom-exiting branches always route below intermediate columns, never looping upward
+            const goAbove = isBottom ? false : (Math.abs(midY - allMinY) <= Math.abs(midY - allMaxY));
+            let candidateY = goAbove ? allMinY - 32 : allMaxY + 32;
+            const stepDir = goAbove ? -34 : 34;
+
+            while (usedBypassTracks.some(t =>
+              !(t.maxL <= srcPos.layer || t.minL >= dstPos.layer) && Math.abs(t.y - candidateY) < 30
+            )) {
+              candidateY += stepDir;
+            }
+            usedBypassTracks.push({ minL: srcPos.layer, maxL: dstPos.layer, y: candidateY });
+            bypassInfo.set(idx, candidateY);
+          }
+        });
+
+        // 2. Collect & spread ports on each node side ordered by approach Y (eliminates crossings!)
+        const exitMeta = new Map();
+        const entryMeta = new Map();
+
+        const outRightBuckets = new Map();
+        const outBottomBuckets = new Map();
+        const inLeftBuckets = new Map();
+        const rbOutLeftBuckets = new Map();
+        const rbInRightBuckets = new Map();
+
+        validEdges.forEach((edge, idx) => {
+          const srcPos = positions.get(edge.sourceId);
+          const dstPos = positions.get(edge.targetId);
+          const srcNode = nodeById.get(edge.sourceId);
+          if (dstPos.layer <= srcPos.layer) return;
+
+          const bypassY = bypassInfo.get(idx);
+          const srcApproachY = bypassY != null ? bypassY : (srcPos.y + srcPos.h / 2);
+          const dstApproachY = bypassY != null ? bypassY : (dstPos.y + dstPos.h / 2);
+
+          if (isRollback) {
+            if (!rbOutLeftBuckets.has(edge.targetId)) rbOutLeftBuckets.set(edge.targetId, []);
+            rbOutLeftBuckets.get(edge.targetId).push({ edge, idx, sortY: srcApproachY });
+            if (!rbInRightBuckets.has(edge.sourceId)) rbInRightBuckets.set(edge.sourceId, []);
+            rbInRightBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
+          } else {
+            const isBottom = srcNode?.kind === 'DECISION_DIAMOND' && edge.branchPort === 'bottom';
+            if (isBottom) {
+              if (!outBottomBuckets.has(edge.sourceId)) outBottomBuckets.set(edge.sourceId, []);
+              outBottomBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
+            } else {
+              if (!outRightBuckets.has(edge.sourceId)) outRightBuckets.set(edge.sourceId, []);
+              outRightBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
+            }
+            if (!inLeftBuckets.has(edge.targetId)) inLeftBuckets.set(edge.targetId, []);
+            inLeftBuckets.get(edge.targetId).push({ edge, idx, sortY: srcApproachY });
+          }
+        });
+
+        const assignVerticalPorts = (buckets, targetMap, getAnchor) => {
+          buckets.forEach((items, nodeId) => {
+            items.sort((a, b) => a.sortY - b.sortY || a.idx - b.idx);
+            const pos = positions.get(nodeId);
+            const node = nodeById.get(nodeId);
+            const maxSpan = node?.kind === 'DECISION_DIAMOND' ? Math.min(20, pos.h * 0.28) : Math.max(14, pos.h - 18);
+            const step = items.length > 1 ? Math.min(24, maxSpan / (items.length - 1)) : 0;
+            const startOffset = -((items.length - 1) * step) / 2;
+            items.forEach((item, i) => {
+              const { x, baseY } = getAnchor(pos);
+              targetMap.set(item.idx, { x, y: baseY + startOffset + i * step, portIdx: i, portTotal: items.length });
+            });
+          });
+        };
+
+        assignVerticalPorts(outRightBuckets, exitMeta, p => ({ x: p.x + p.w, baseY: p.y + p.h / 2 }));
+        assignVerticalPorts(inLeftBuckets, entryMeta, p => ({ x: p.x, baseY: p.y + p.h / 2 }));
+        assignVerticalPorts(rbOutLeftBuckets, exitMeta, p => ({ x: p.x, baseY: p.y + p.h / 2 }));
+        assignVerticalPorts(rbInRightBuckets, entryMeta, p => ({ x: p.x + p.w, baseY: p.y + p.h / 2 }));
+
+        outBottomBuckets.forEach((items, nodeId) => {
+          items.sort((a, b) => a.sortY - b.sortY || a.idx - b.idx);
+          const pos = positions.get(nodeId);
+          items.forEach((item, i) => {
+            exitMeta.set(item.idx, {
+              x: pos.x + pos.w / 2,
+              y: pos.y + pos.h,
+              portIdx: i,
+              portTotal: items.length,
+              isBottom: true
+            });
+          });
+        });
+
+        // 3. Allocate distinct vertical X lanes per layer gap
+        const gapBuckets = new Map();
+        const addToGap = (gapLayer, idx, sortVal) => {
+          if (!gapBuckets.has(gapLayer)) gapBuckets.set(gapLayer, []);
+          gapBuckets.get(gapLayer).push({ idx, sortVal });
+        };
+
+        validEdges.forEach((edge, idx) => {
+          const srcPos = positions.get(edge.sourceId);
+          const dstPos = positions.get(edge.targetId);
+          if (dstPos.layer <= srcPos.layer) return;
+
+          const startPt = exitMeta.get(idx) || { x: srcPos.x + srcPos.w, y: srcPos.y + srcPos.h / 2 };
+          const endPt = entryMeta.get(idx) || { x: dstPos.x, y: dstPos.y + dstPos.h / 2 };
+          const span = dstPos.layer - srcPos.layer;
+          const bypassY = bypassInfo.get(idx);
+
+          if (bypassY != null) {
+            addToGap(srcPos.layer, idx, startPt.y);
+            addToGap(dstPos.layer - 1, idx, bypassY);
+          } else if (span === 1) {
+            if (!startPt.isBottom || endPt.y <= startPt.y + 10) {
+              addToGap(srcPos.layer, idx, startPt.y);
+            }
+          } else if (Math.abs(startPt.y - endPt.y) >= 1.5) {
+            addToGap(dstPos.layer - 1, idx, startPt.y);
+          }
+        });
+
+        const assignedLaneX = new Map();
+        gapBuckets.forEach((items, gapLayer) => {
+          items.sort((a, b) => a.sortVal - b.sortVal || a.idx - b.idx);
+          const leftRange = layerRanges.get(gapLayer);
+          const rightRange = layerRanges.get(gapLayer + 1);
+          const leftBound = (leftRange?.maxX ?? 0) + 18;
+          const rightBound = (rightRange?.minX ?? (leftBound + 64)) - 18;
+          const usableW = Math.max(18, rightBound - leftBound);
+          items.forEach((item, i) => {
+            const laneX = leftBound + ((i + 1) * usableW) / (items.length + 1);
+            if (!assignedLaneX.has(item.idx)) assignedLaneX.set(item.idx, {});
+            assignedLaneX.get(item.idx)[gapLayer] = laneX;
+          });
+        });
+
+        // 4. Build orthogonal polylines and candidate horizontal label anchors
+        let backEdgeSeq = 0;
+        const globalTopNodeY = allPositionsList.length ? Math.min(...allPositionsList.map(p => p.y)) : 38;
+        const routed = [];
+
+        validEdges.forEach((edge, idx) => {
+          const srcPos = positions.get(edge.sourceId);
+          const dstPos = positions.get(edge.targetId);
+          const srcNode = nodeById.get(edge.sourceId);
+          const dstNode = nodeById.get(edge.targetId);
+          const isBackEdge = dstPos.layer <= srcPos.layer;
+
+          let pts;
+          const labelCandidates = [];
+          if (isBackEdge) {
+            const arcY = Math.min(srcPos.y, dstPos.y, globalTopNodeY) - 34 - (backEdgeSeq++) * 30;
+            const x1 = isRollback ? (dstPos.x + dstPos.w / 2) : (srcPos.x + srcPos.w / 2);
+            const y1 = isRollback ? dstPos.y : srcPos.y;
+            const x2 = isRollback ? (srcPos.x + srcPos.w / 2) : (dstPos.x + dstPos.w / 2);
+            const y2 = isRollback ? srcPos.y : dstPos.y;
+            pts = [[x1, y1], [x1, arcY], [x2, arcY], [x2, y2]];
+            labelCandidates.push({ x: (x1 + x2) / 2, y: arcY });
+          } else if (isRollback) {
+            const sx = dstPos.x;
+            const sy = exitMeta.get(idx)?.y ?? (dstPos.y + dstPos.h / 2);
+            const tx = srcPos.x + srcPos.w;
+            const ty = entryMeta.get(idx)?.y ?? (srcPos.y + srcPos.h / 2);
+            const bypassY = bypassInfo.get(idx);
+
+            if (bypassY != null) {
+              const exitX = assignedLaneX.get(idx)?.[dstPos.layer - 1] ?? (sx - 28);
+              const entryX = assignedLaneX.get(idx)?.[srcPos.layer] ?? (tx + 28);
+              pts = [[sx, sy], [exitX, sy], [exitX, bypassY], [entryX, bypassY], [entryX, ty], [tx, ty]];
+              labelCandidates.push({ x: (exitX + entryX) / 2, y: bypassY });
+            } else if (Math.abs(sy - ty) < 1.5) {
+              pts = [[sx, sy], [tx, ty]];
+              labelCandidates.push({ x: (sx + tx) / 2, y: sy });
+            } else {
+              const laneX = assignedLaneX.get(idx)?.[dstPos.layer - 1] ?? (sx + tx) / 2;
+              pts = [[sx, sy], [laneX, sy], [laneX, ty], [tx, ty]];
+              if (sx - laneX >= 56) labelCandidates.push({ x: (sx + laneX) / 2, y: sy });
+              if (laneX - tx >= 56) labelCandidates.push({ x: (laneX + tx) / 2, y: ty });
+              labelCandidates.push({ x: laneX, y: (sy + ty) / 2 });
+            }
+          } else {
+            const startPt = exitMeta.get(idx) || { x: srcPos.x + srcPos.w, y: srcPos.y + srcPos.h / 2 };
+            const endPt = entryMeta.get(idx) || { x: dstPos.x, y: dstPos.y + dstPos.h / 2 };
+            const sx = startPt.x;
+            const sy = startPt.y;
+            const tx = endPt.x;
+            const ty = endPt.y;
+            const bypassY = bypassInfo.get(idx);
+
+            if (bypassY != null) {
+              const exitX = assignedLaneX.get(idx)?.[srcPos.layer] ?? (sx + 26);
+              const entryX = assignedLaneX.get(idx)?.[dstPos.layer - 1] ?? (tx - 26);
+              if (startPt.isBottom) {
+                pts = [[sx, sy], [sx, bypassY], [entryX, bypassY], [entryX, ty], [tx, ty]];
+                labelCandidates.push({ x: (sx + entryX) / 2, y: bypassY });
+              } else {
+                pts = [[sx, sy], [exitX, sy], [exitX, bypassY], [entryX, bypassY], [entryX, ty], [tx, ty]];
+                labelCandidates.push({ x: (exitX + entryX) / 2, y: bypassY });
+              }
+            } else if (startPt.isBottom) {
+              const laneX = assignedLaneX.get(idx)?.[srcPos.layer] ?? assignedLaneX.get(idx)?.[dstPos.layer - 1];
+              if (dstPos.layer === srcPos.layer + 1 && ty > sy + 12 && (!startPt.portTotal || startPt.portTotal === 1)) {
+                pts = [[sx, sy], [sx, ty], [tx, ty]];
+                labelCandidates.push({ x: (sx + tx) / 2, y: ty });
+              } else if (ty > sy + 12 && startPt.portTotal > 1) {
+                const stemY = Math.min(ty, sy + 16 + (startPt.portIdx || 0) * 14);
+                const turnX = laneX ?? (sx + 44 + (startPt.portIdx || 0) * 18);
+                pts = [[sx, sy], [sx, stemY], [turnX, stemY], [turnX, ty], [tx, ty]];
+                labelCandidates.push({ x: (turnX + tx) / 2, y: ty });
+              } else {
+                const dropY = Math.max(sy, ty) + 28 + (startPt.portIdx || 0) * 18;
+                const turnX = assignedLaneX.get(idx)?.[dstPos.layer - 1] ?? (tx - 30);
+                pts = [[sx, sy], [sx, dropY], [turnX, dropY], [turnX, ty], [tx, ty]];
+                labelCandidates.push({ x: (sx + turnX) / 2, y: dropY });
+              }
+            } else if (Math.abs(sy - ty) < 1.5) {
+              pts = [[sx, sy], [tx, ty]];
+              labelCandidates.push({ x: (sx + tx) / 2, y: sy });
+            } else {
+              const laneX = assignedLaneX.get(idx)?.[srcPos.layer] ?? assignedLaneX.get(idx)?.[dstPos.layer - 1] ?? ((sx + tx) / 2);
+              pts = [[sx, sy], [laneX, sy], [laneX, ty], [tx, ty]];
+              const leftArmW = laneX - sx;
+              const rightArmW = tx - laneX;
+              if (edge.branchLabel) {
+                if (leftArmW >= 54) labelCandidates.push({ x: sx + leftArmW / 2, y: sy });
+                if (rightArmW >= 54) labelCandidates.push({ x: laneX + rightArmW / 2, y: ty });
+              } else {
+                // Non-branch convergence (e.g. Executor -> COMPLETED): prefer the wider horizontal arm
+                if (rightArmW >= leftArmW && rightArmW >= 48) labelCandidates.push({ x: laneX + rightArmW / 2, y: ty });
+                if (leftArmW >= 48) labelCandidates.push({ x: sx + leftArmW / 2, y: sy });
+                if (rightArmW >= 48) labelCandidates.push({ x: laneX + rightArmW / 2, y: ty });
+              }
+              labelCandidates.push({ x: laneX, y: (sy + ty) / 2 });
+            }
+          }
+
+          routed.push({ edge, srcNode, dstNode, pts, labelCandidates });
+        });
+
+        // 5. Normalize vertical coordinates so top arcs/bypass lanes stay inside positive bounds
+        let minY = Infinity;
+        let maxY = -Infinity;
+        allPositionsList.forEach(p => {
+          minY = Math.min(minY, p.y);
+          maxY = Math.max(maxY, p.y + p.h);
+        });
+        routed.forEach(r => {
+          r.pts.forEach(([, y]) => {
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+          });
+          r.labelCandidates.forEach(c => {
+            minY = Math.min(minY, c.y - 20);
+            maxY = Math.max(maxY, c.y + 20);
+          });
+        });
+        const topShift = minY < 30 ? (30 - minY) : 0;
+        if (topShift > 0) {
+          allPositionsList.forEach(p => { p.y += topShift; });
+          routed.forEach(r => {
+            r.pts.forEach(pt => { pt[1] += topShift; });
+            r.labelCandidates.forEach(c => { c.y += topShift; });
+          });
+        }
+
+        // 6. Build all edge segments & resolve label pill overlaps against nodes, pills, and OTHER edge lines
+        const allSegments = [];
+        routed.forEach((r, rIdx) => {
+          for (let i = 0; i < r.pts.length - 1; i++) {
+            allSegments.push({
+              edgeIdx: rIdx,
+              x1: r.pts[i][0], y1: r.pts[i][1],
+              x2: r.pts[i + 1][0], y2: r.pts[i + 1][1]
+            });
+          }
+        });
+
+        const occupied = allPositionsList.map(p => ({ x: p.x, y: p.y, w: p.w, h: p.h }));
+        routed.forEach((r, rIdx) => {
+          const e = r.edge;
+          let tagW = 0, tagH = 0;
+          if (isRollback) {
+            const txt = r.srcNode?.kind === 'QUERY_EXECUTOR' ? 'SKIP (PRUNED)' : 'LIFO REVERT';
+            tagW = txt.length * 6.2 + 14;
+            tagH = 18;
+          } else {
+            const modeTag = e.executionMode === 'ASYNC_PAUSED' ? 'ASYNC • PAUSE' :
+                            e.executionMode === 'SYNC_PAUSED' ? 'PAUSE' : '';
+            const evLabel = [e.eventName, modeTag].filter(Boolean).join(' • ');
+            if (e.branchLabel) {
+              tagW = Math.max(tagW, Math.min(180, Math.max(46, e.branchLabel.length * 6.5 + 14)));
+              tagH += 18;
+            }
+            if (evLabel) {
+              tagW = Math.max(tagW, Math.min(200, Math.max(54, evLabel.length * 5.9 + 14)));
+              tagH += (tagH > 0 ? 15 : 17);
+            }
+          }
+
+          const primary = r.labelCandidates[0] || { x: 0, y: 0 };
+          if (tagW > 0) {
+            const yOffsets = [0, -22, 22, -44, 44];
+            const xOffsets = [0, -28, 28];
+            let chosen = null;
+
+            const isCleanSpot = (cx, cy, checkOtherLines) => {
+              const box = { x: cx - tagW / 2, y: cy - tagH / 2, w: tagW, h: tagH };
+              if (occupied.some(o => boxesOverlap(box, o, 4))) return false;
+              if (checkOtherLines && allSegments.some(s => s.edgeIdx !== rIdx && segmentIntersectsBox(s, box, 3))) return false;
+              return true;
+            };
+
+            // Pass 1: strict check avoiding nodes, other pills, AND other edge lines
+            for (const cand of r.labelCandidates) {
+              for (const dy of yOffsets) {
+                for (const dx of xOffsets) {
+                  const cx = cand.x + dx;
+                  const cy = cand.y + dy;
+                  if (isCleanSpot(cx, cy, true)) {
+                    chosen = { x: cx, y: cy };
+                    break;
+                  }
+                }
+                if (chosen) break;
+              }
+              if (chosen) break;
+            }
+
+            // Pass 2: fallback avoiding nodes and other pills
+            if (!chosen) {
+              for (const cand of r.labelCandidates) {
+                for (const dy of yOffsets) {
+                  const cx = cand.x;
+                  const cy = cand.y + dy;
+                  if (isCleanSpot(cx, cy, false)) {
+                    chosen = { x: cx, y: cy };
+                    break;
+                  }
+                }
+                if (chosen) break;
+              }
+            }
+
+            const finalPos = chosen || primary;
+            occupied.push({ x: finalPos.x - tagW / 2, y: finalPos.y - tagH / 2, w: tagW, h: tagH });
+            r.labelX = finalPos.x;
+            r.labelY = finalPos.y;
+          } else {
+            r.labelX = primary.x;
+            r.labelY = primary.y;
+          }
+          r.d = r.pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(pt[0] * 10) / 10} ${Math.round(pt[1] * 10) / 10}`).join(' ');
+        });
+
+        const finalMaxY = (maxY + topShift) + 34;
+        return { routed, finalHeight: finalMaxY };
+      }
+
+      function setDiagramControlsEnabled(enabled) {
+        ['btnForward', 'btnRollback', 'btnZoomOut', 'btnZoomIn', 'btnFit', 'btnSaveHtml', 'btnSaveSvg'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.disabled = !enabled;
+        });
+      }
+
+      function showValidationErrorsView(g, errors) {
+        diagramStage.style.display = 'none';
+        emptyState.style.display = 'none';
+        if (legendEl) legendEl.style.display = 'none';
+        validationErrorView.style.display = 'block';
+        setDiagramControlsEnabled(false);
+
+        const domainName = g && g.domainEntityName ? g.domainEntityName : 'DomainEntity';
+        document.getElementById('titleText').textContent = domainName + ' — Validation Errors';
+        document.getElementById('statsBadge').textContent = `${errors.length} error${errors.length === 1 ? '' : 's'} (diagram blocked)`;
+        validationErrorTitle.textContent = `Cannot generate Saga Flow Diagram — ${errors.length} error${errors.length === 1 ? '' : 's'} found in ${domainName}`;
+
+        validationErrorList.innerHTML = '';
+        errors.forEach(issue => {
+          const clickable = Boolean(issue.filePath);
+          const card = document.createElement('div');
+          card.className = clickable ? 'error-card clickable' : 'error-card';
+
+          const left = document.createElement('div');
+          left.className = 'error-card-left';
+
+          const meta = document.createElement('div');
+          meta.className = 'error-card-meta';
+
+          const codePill = document.createElement('span');
+          codePill.className = 'error-code-pill';
+          codePill.textContent = issue.code || 'ERROR';
+
+          const comp = document.createElement('span');
+          comp.className = 'error-comp';
+          comp.textContent = issue.componentName || domainName;
+
+          meta.appendChild(codePill);
+          meta.appendChild(comp);
+
+          const msg = document.createElement('div');
+          msg.className = 'error-msg';
+          msg.textContent = issue.message || '';
+
+          left.appendChild(meta);
+          left.appendChild(msg);
+          card.appendChild(left);
+
+          if (clickable) {
+            const loc = document.createElement('span');
+            loc.className = 'error-loc-pill';
+            loc.textContent = `${baseFileName(issue.filePath)}:${issue.lineNumber || 1} ↗`;
+            card.appendChild(loc);
+            card.addEventListener('click', () => navigateTo(issue.filePath, issue.lineNumber || 1));
+          }
+
+          validationErrorList.appendChild(card);
+        });
+      }
+
+      function renderGraph() {
+        hideTooltip();
+        edgesLayer.innerHTML = '';
+        nodesLayer.innerHTML = '';
+
+        const g = state.graph;
+        const vb = document.getElementById('versionBadge');
+        if (g && g.version) {
+          vb.textContent = 'v' + g.version;
+          vb.style.display = 'inline-block';
+        } else {
+          vb.style.display = 'none';
+        }
+
+        const blockingErrors = (g && Array.isArray(g.validationIssues))
+          ? g.validationIssues.filter(i => i.severity === 'ERROR')
+          : [];
+        if (blockingErrors.length > 0) {
+          showValidationErrorsView(g, blockingErrors);
+          return;
+        }
+
+        validationErrorView.style.display = 'none';
+        if (!g || !g.nodes || g.nodes.length === 0) {
+          diagramStage.style.display = 'none';
+          if (legendEl) legendEl.style.display = 'none';
+          emptyState.style.display = 'flex';
+          setDiagramControlsEnabled(false);
+          if (g && g.domainEntityName) {
+            document.getElementById('titleText').textContent = g.domainEntityName + ' — Saga Flow';
+          }
+          document.getElementById('statsBadge').textContent = '0 executors • 0 transitions';
+          return;
+        }
+
+        diagramStage.style.display = 'block';
+        if (legendEl) legendEl.style.display = 'flex';
+        emptyState.style.display = 'none';
+        setDiagramControlsEnabled(true);
+
+        document.getElementById('titleText').textContent = g.domainEntityName + ' — Saga Flow';
+        const execCount = g.nodes.filter(n => n.kind === 'COMMAND_EXECUTOR' || n.kind === 'QUERY_EXECUTOR').length;
+        const warnCount = Array.isArray(g.validationIssues)
+          ? g.validationIssues.filter(i => i.severity === 'WARNING').length
+          : 0;
+        const warnText = warnCount > 0 ? ` • ${warnCount} warning${warnCount === 1 ? '' : 's'}` : '';
+        document.getElementById('statsBadge').textContent = `${execCount} executors • ${g.edges.length} transitions${warnText}`;
+
+        const c = palette();
+        const isRollback = state.mode === 'rollback';
+
+        const expanded = expandWithConditionDiamonds(g, isRollback);
+        const { positions, layerRanges, bounds } = layoutLeftToRight(expanded.nodes, expanded.edges, isRollback);
+        const nodeById = new Map(expanded.nodes.map(n => [n.id, n]));
+
+        const { routed, finalHeight } = routeAllEdges(expanded.edges, positions, nodeById, layerRanges, isRollback);
+        state.contentBounds = {
+          width: bounds.width,
+          height: Math.max(bounds.height, finalHeight)
+        };
+        lastSvgScaleKey = '';
+        applyTransformNow();
+
+        // Render routed edges
+        routed.forEach(({ edge, srcNode, dstNode, d, labelX, labelY }) => {
+          const isBranch = !isRollback && Boolean(edge.branchLabel);
+          const strokeColor = isRollback ? c.post : (isBranch ? c.condBorder : c.edge);
+          const markerEnd = isRollback ? 'url(#arrowRevert)' : (isBranch ? 'url(#arrowCond)' : 'url(#arrowForward)');
+          const dash = edge.isPauseResumeTransition || isRollback ? '6,4' : undefined;
+
+          const edgeClickable = Boolean(edge.filePath);
+          const edgeGroup = svgEl('g', {
+            class: edgeClickable ? 'edge-hit clickable' : 'edge-hit',
+            cursor: edgeClickable ? 'pointer' : 'default'
+          });
+          if (edgeClickable) {
+            const edgeTitle = [edge.branchLabel, edge.eventName].filter(Boolean).join(' • ') ||
+                              (dstNode && dstNode.kind !== 'DECISION_DIAMOND' ? `→ ${dstNode.label}` : 'Saga transition');
+            edgeGroup.addEventListener('click', () => navigateTo(edge.filePath, edge.lineNumber));
+            bindClickableHover(edgeGroup, {
+              tag: isRollback ? (srcNode?.kind === 'QUERY_EXECUTOR' ? 'PRUNED' : 'ROLLBACK') : (edge.branchLabel ? 'BRANCH' : 'TRANSITION'),
+              title: edgeTitle,
+              filePath: edge.filePath,
+              lineNumber: edge.lineNumber,
+              color: strokeColor
+            });
+          }
+
+          edgeGroup.appendChild(svgEl('path', {
+            class: 'edge-hit-path',
+            d,
+            fill: 'none',
+            stroke: 'transparent',
+            'stroke-width': 14
+          }));
+          edgeGroup.appendChild(svgEl('path', {
+            class: 'edge-line',
+            d,
+            fill: 'none',
+            stroke: strokeColor,
+            'stroke-width': isBranch ? 2 : 1.6,
+            'stroke-dasharray': dash,
+            'marker-end': markerEnd
+          }));
+
+          if (!isRollback) {
+            const modeTag = edge.executionMode === 'ASYNC_PAUSED' ? 'ASYNC • PAUSE' :
+                            edge.executionMode === 'SYNC_PAUSED' ? 'PAUSE' : '';
+            const evLabel = [edge.eventName, modeTag].filter(Boolean).join(' • ');
+
+            let yOffset = 0;
+            if (edge.branchLabel) {
+              const bw = Math.min(180, Math.max(46, edge.branchLabel.length * 6.5 + 14));
+              edgeGroup.appendChild(svgEl('rect', {
+                class: 'edge-pill',
+                x: labelX - bw / 2,
+                y: labelY - 19,
+                width: bw,
+                height: 18,
+                rx: 6,
+                fill: c.condBg,
+                stroke: c.condBorder,
+                'stroke-width': 1
+              }));
+              edgeGroup.appendChild(svgEl('text', {
+                x: labelX,
+                y: labelY - 6,
+                'text-anchor': 'middle',
+                fill: c.condText,
+                'font-size': 10,
+                'font-weight': 700,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, edge.branchLabel.length > 26 ? edge.branchLabel.slice(0, 23) + '...' : edge.branchLabel));
+              yOffset = 12;
+            }
+
+            if (evLabel) {
+              const ew = Math.min(200, Math.max(54, evLabel.length * 5.9 + 14));
+              edgeGroup.appendChild(svgEl('rect', {
+                class: 'edge-pill',
+                x: labelX - ew / 2,
+                y: labelY - 9 + yOffset,
+                width: ew,
+                height: 17,
+                rx: 8.5,
+                fill: c.surface,
+                stroke: c.border,
+                'stroke-width': 1
+              }));
+              edgeGroup.appendChild(svgEl('text', {
+                x: labelX,
+                y: labelY + 3 + yOffset,
+                'text-anchor': 'middle',
+                fill: c.muted,
+                'font-size': 9.5,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, evLabel.length > 30 ? evLabel.slice(0, 27) + '...' : evLabel));
+            }
+          } else {
+            const revertTag = srcNode?.kind === 'QUERY_EXECUTOR' ? 'SKIP (PRUNED)' : 'LIFO REVERT';
+            const rw = revertTag.length * 6.3 + 14;
+            edgeGroup.appendChild(svgEl('rect', {
+              class: 'edge-pill',
+              x: labelX - rw / 2,
+              y: labelY - 9,
+              width: rw,
+              height: 18,
+              rx: 9,
+              fill: c.surface,
+              stroke: srcNode?.kind === 'QUERY_EXECUTOR' ? c.border : c.post,
+              'stroke-width': 1
+            }));
+            edgeGroup.appendChild(svgEl('text', {
+              x: labelX,
+              y: labelY + 3,
+              'text-anchor': 'middle',
+              fill: srcNode?.kind === 'QUERY_EXECUTOR' ? c.muted : c.post,
+              'font-size': 9.5,
+              'font-weight': 600,
+              'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+            }, revertTag));
+          }
+
+          edgesLayer.appendChild(edgeGroup);
+        });
+
+        // Render compact content-fitted nodes (including Condition Diamonds)
+        expanded.nodes.forEach(node => {
+          const pos = positions.get(node.id);
+          if (!pos) return;
+
+          const nodeClickable = Boolean(node.filePath);
+          const baseClass = node.kind === 'DECISION_DIAMOND' ? 'node-card diamond' : 'node-card';
+          const group = svgEl('g', {
+            class: nodeClickable ? `${baseClass} clickable` : baseClass,
+            cursor: nodeClickable ? 'pointer' : 'default',
+            transform: `translate(${pos.x}, ${pos.y})`,
+            opacity: (isRollback && node.kind === 'QUERY_EXECUTOR') ? '0.48' : '1'
+          });
+
+          if (node.kind === 'DECISION_DIAMOND') {
+            const hw = pos.w / 2;
+            const hh = pos.h / 2;
+            group.appendChild(svgEl('polygon', {
+              class: 'card-bg',
+              points: `${hw},0 ${pos.w},${hh} ${hw},${pos.h} 0,${hh}`,
+              fill: c.condBg,
+              stroke: c.condBorder,
+              'stroke-width': 1.7,
+              'stroke-linejoin': 'round'
+            }));
+
+            const lines = pos.lines || getDiamondLines(node);
+            const startY = hh - (lines.length - 1) * 6.5 + 3.5;
+            lines.forEach((line, i) => {
+              group.appendChild(svgEl('text', {
+                x: hw,
+                y: startY + i * 13,
+                'text-anchor': 'middle',
+                fill: c.condText,
+                'font-size': 10,
+                'font-weight': 700,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, line));
+            });
+
+            if (nodeClickable) {
+              appendOpenHint(group, pos.w - 22, 3, c.condBorder, true);
+              group.addEventListener('click', () => navigateTo(node.filePath, node.lineNumber));
+              bindClickableHover(group, {
+                tag: 'CONDITION',
+                title: node.label === 'switch' ? 'switch branch' : node.label,
+                filePath: node.filePath,
+                lineNumber: node.lineNumber,
+                color: c.condBorder
+              });
+            }
+
+            nodesLayer.appendChild(group);
+            return;
+          }
+
+          if (node.kind === 'TERMINAL_COMPLETED') {
+            const rx = Math.min(20, Math.round(pos.h / 2));
+            group.appendChild(svgEl('rect', {
+              class: 'card-bg',
+              x: 0, y: 0, width: pos.w, height: pos.h, rx,
+              fill: c.surface,
+              stroke: c.accent,
+              'stroke-width': 1.5
+            }));
+            group.appendChild(svgEl('text', {
+              x: pos.w / 2, y: pos.h / 2 + 4,
+              'text-anchor': 'middle',
+              fill: c.accent,
+              'font-size': 11.5,
+              'font-weight': 700
+            }, '✓  COMPLETED'));
+            nodesLayer.appendChild(group);
+            return;
+          }
+
+          const accentColor = node.kind === 'START_ENTRY' ? c.start :
+                              node.kind === 'COMMAND_EXECUTOR' ? c.cmd : c.qry;
+
+          group.appendChild(svgEl('rect', {
+            class: 'card-bg',
+            x: 0, y: 0, width: pos.w, height: pos.h, rx: 8,
+            fill: c.surface,
+            stroke: accentColor,
+            'stroke-width': 1.4
+          }));
+
+          appendNodeTypeIcon(group, node.kind, 10, 7, accentColor);
+
+          const kindBadge = nodeKindBadge(node, false);
+          const badgeText = pos.badge || nodeKindBadge(node, isRollback);
+          group.appendChild(svgEl('text', {
+            x: 30, y: 18,
+            fill: accentColor,
+            'font-size': 9.5,
+            'font-weight': 700,
+            'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+          }, badgeText));
+
+          const cardMeta = nodeClickable ? {
+            tag: kindBadge,
+            title: node.label,
+            filePath: node.filePath,
+            lineNumber: node.lineNumber,
+            color: accentColor
+          } : null;
+
+          if (nodeClickable) {
+            appendOpenHint(group, pos.w - 52, 4, accentColor, false);
+            group.addEventListener('click', () => navigateTo(node.filePath, node.lineNumber));
+            bindClickableHover(group, cardMeta);
+          }
+
+          const title = pos.title || (node.label.length > 26 ? node.label.slice(0, 23) + '...' : node.label);
+          group.appendChild(svgEl('text', {
+            x: 10, y: 34,
+            fill: c.text,
+            'font-size': 12,
+            'font-weight': 700
+          }, title));
+
+          if (pos.sub) {
+            group.appendChild(svgEl('text', {
+              x: 10, y: 48,
+              fill: c.muted,
+              'font-size': 10,
+              'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+            }, pos.sub));
+          }
+
+          const allHooks = [...(node.preHooks || []), ...(node.postHooks || [])];
+          if (allHooks.length > 0) {
+            const divY = pos.baseH || (pos.sub ? 55 : 43);
+            group.appendChild(svgEl('line', {
+              x1: 10, y1: divY, x2: pos.w - 10, y2: divY,
+              stroke: c.border, 'stroke-width': 1
+            }));
+            let hx = 10;
+            allHooks.slice(0, 2).forEach(hook => {
+              const isPre = hook.category === 'PRE';
+              const hColor = isPre ? c.pre : c.post;
+              const prefix = isPre ? 'PRE: ' : 'POST: ';
+              const hLabel = prefix + (hook.className.length > 11 ? hook.className.slice(0, 9) + '..' : hook.className);
+              const hw = Math.min(98, Math.ceil(measureTextWidth(hLabel, '600 9px ui-monospace, monospace') + 12));
+
+              const hookClickable = Boolean(hook.filePath);
+              const hChip = svgEl('g', {
+                class: hookClickable ? 'hook-chip clickable' : 'hook-chip',
+                cursor: hookClickable ? 'pointer' : 'default'
+              });
+              if (hookClickable) {
+                hChip.addEventListener('click', (ev) => {
+                  ev.stopPropagation();
+                  navigateTo(hook.filePath, hook.lineNumber);
+                });
+                bindClickableHover(hChip, {
+                  tag: isPre ? 'PRE HOOK' : 'POST HOOK',
+                  title: hook.className,
+                  filePath: hook.filePath,
+                  lineNumber: hook.lineNumber,
+                  color: hColor
+                }, cardMeta);
+              }
+              hChip.appendChild(svgEl('rect', {
+                class: 'hook-bg',
+                x: hx, y: divY + 5, width: hw, height: 19, rx: 4.5,
+                fill: c.surface2, stroke: hColor, 'stroke-width': 1
+              }));
+              hChip.appendChild(svgEl('text', {
+                x: hx + 6, y: divY + 17.5,
+                fill: hColor,
+                'font-size': 9,
+                'font-weight': 600,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, hLabel));
+              group.appendChild(hChip);
+              hx += hw + 5;
+            });
+            if (allHooks.length > 2) {
+              group.appendChild(svgEl('text', {
+                x: hx + 2, y: divY + 17.5,
+                fill: c.muted,
+                'font-size': 9.5
+              }, `+${allHooks.length - 2}`));
+            }
+          }
+
+          nodesLayer.appendChild(group);
+        });
+      }
+
+      function saveOrDownloadFile(bridgeFnName, content, fileName, mimeType) {
+        if (window.__stackSagaBridge && typeof window.__stackSagaBridge[bridgeFnName] === 'function') {
+          window.__stackSagaBridge[bridgeFnName](content, fileName);
+          return;
+        }
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      function exportSvg() {
+        const g = state.graph;
+        const c = palette();
+        const b = state.contentBounds;
+        const clone = svg.cloneNode(true);
+        clone.querySelectorAll('.open-hint').forEach(el => el.remove());
+        const clonePanZoom = clone.getElementById('panZoomGroup');
+        clonePanZoom.setAttribute('transform', 'translate(0, 0) scale(1)');
+        clone.setAttribute('viewBox', `0 0 ${Math.ceil(b.width)} ${Math.ceil(b.height)}`);
+        clone.setAttribute('width', String(Math.ceil(b.width)));
+        clone.setAttribute('height', String(Math.ceil(b.height)));
+
+        const bgRect = svgEl('rect', { x: 0, y: 0, width: Math.ceil(b.width), height: Math.ceil(b.height), fill: c.bg });
+        clone.insertBefore(bgRect, clone.firstChild);
+
+        let xml = new XMLSerializer().serializeToString(clone);
+        const varMap = {
+          'var(--bg)': c.bg,
+          'var(--surface)': c.surface,
+          'var(--surface-2)': c.surface2,
+          'var(--border)': c.border,
+          'var(--text)': c.text,
+          'var(--muted)': c.muted,
+          'var(--accent)': c.accent,
+          'var(--cmd)': c.cmd,
+          'var(--qry)': c.qry,
+          'var(--pre)': c.pre,
+          'var(--post)': c.post,
+          'var(--start)': c.start,
+          'var(--cond-bg)': c.condBg,
+          'var(--cond-border)': c.condBorder,
+          'var(--cond-text)': c.condText,
+          'var(--edge)': c.edge
+        };
+        Object.entries(varMap).forEach(([k, v]) => {
+          xml = xml.split(k).join(v);
+        });
+        const fullSvg = '<?xml version="1.0" encoding="UTF-8"?>\n' + xml;
+        const fileName = ((g && g.domainEntityName) ? g.domainEntityName : 'stacksaga') + '-flow.svg';
+        saveOrDownloadFile('saveSvg', fullSvg, fileName, 'image/svg+xml;charset=utf-8');
+      }
+
+      function exportHtml() {
+        const g = state.graph;
+        const docClone = document.documentElement.cloneNode(true);
+        docClone.querySelectorAll('#embeddedFlowPayload').forEach(el => el.remove());
+
+        const edgesClone = docClone.querySelector('#edgesLayer');
+        const nodesClone = docClone.querySelector('#nodesLayer');
+        if (edgesClone) edgesClone.innerHTML = '';
+        if (nodesClone) nodesClone.innerHTML = '';
+
+        const errListClone = docClone.querySelector('#validationErrorList');
+        if (errListClone) errListClone.innerHTML = '';
+        const errViewClone = docClone.querySelector('#validationErrorView');
+        if (errViewClone) errViewClone.style.display = 'none';
+        const stageClone = docClone.querySelector('#diagramStage');
+        if (stageClone) stageClone.style.transform = '';
+        const tooltipClone = docClone.querySelector('#hoverTooltip');
+        if (tooltipClone) tooltipClone.classList.remove('visible');
+        const vpClone = docClone.querySelector('#viewport');
+        if (vpClone) vpClone.classList.remove('panning');
+        const refreshClone = docClone.querySelector('#btnRefresh');
+        if (refreshClone) refreshClone.style.display = 'none';
+
+        const payload = {
+          isLightTheme: document.body.classList.contains('light'),
+          mode: state.mode,
+          graph: g
+        };
+        const safeJson = JSON.stringify(payload).replace(/<\//g, '<\\/');
+        const payloadScript = document.createElement('script');
+        payloadScript.id = 'embeddedFlowPayload';
+        payloadScript.textContent = 'window.__STACKSAGA_EMBEDDED_PAYLOAD__ = ' + safeJson + ';';
+
+        const bodyClone = docClone.querySelector('body');
+        const mainScript = bodyClone ? bodyClone.querySelector('script:last-of-type') : null;
+        if (bodyClone && mainScript) {
+          bodyClone.insertBefore(payloadScript, mainScript);
+        } else if (bodyClone) {
+          bodyClone.appendChild(payloadScript);
+        }
+
+        const fullHtml = '<!DOCTYPE html>\n' + docClone.outerHTML;
+        const fileName = ((g && g.domainEntityName) ? g.domainEntityName : 'stacksaga') + '-flow.html';
+        saveOrDownloadFile('saveHtml', fullHtml, fileName, 'text/html;charset=utf-8');
+      }
+
+      window.renderStackSagaFlow = function(payload) {
+        if (state.themeOverride !== null) {
+          applyTheme(state.themeOverride === 'light');
+        } else if (payload && payload.isLightTheme !== undefined) {
+          applyTheme(Boolean(payload.isLightTheme));
+        } else {
+          applyTheme(document.body.classList.contains('light'));
+        }
+        if (payload && (payload.mode === 'forward' || payload.mode === 'rollback')) {
+          state.mode = payload.mode;
+          document.getElementById('btnForward').classList.toggle('active', state.mode === 'forward');
+          document.getElementById('btnRollback').classList.toggle('active', state.mode === 'rollback');
+        }
+        state.graph = payload ? payload.graph : null;
+        renderGraph();
+        fitToViewport();
+      };
+
+      if (window.__STACKSAGA_EMBEDDED_PAYLOAD__) {
+        const refreshBtn = document.getElementById('btnRefresh');
+        if (refreshBtn) refreshBtn.style.display = 'none';
+        const renderEmbedded = function() {
+          window.renderStackSagaFlow(window.__STACKSAGA_EMBEDDED_PAYLOAD__);
+        };
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', renderEmbedded);
+        } else {
+          renderEmbedded();
+        }
+      } else if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+        function loadFromServer() {
+          return fetch('/api/graph', { cache: 'no-store' })
+            .then(function(r) { return r.json(); })
+            .then(function(payload) { window.renderStackSagaFlow(payload); })
+            .catch(function(err) { console.error('Failed to load StackSaga flow graph', err); });
+        }
+        function postText(endpoint, bodyText) {
+          fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: bodyText
+          }).catch(function() {});
+        }
+
+        window.__stackSagaBridge = {
+          navigate: function(filePath, lineNumber) {
+            postText('/api/navigate', (filePath || '') + '\n' + (lineNumber || 1));
+          },
+          saveSvg: function(svgText, fileName) {
+            postText('/api/save-svg', (fileName || 'stacksaga-flow.svg') + '\n' + (svgText || ''));
+          },
+          saveHtml: function(htmlText, fileName) {
+            postText('/api/save-html', (fileName || 'stacksaga-flow.html') + '\n' + (htmlText || ''));
+          },
+          setCursor: function(mode) {
+            postText('/api/cursor', mode || 'default');
+          },
+          refresh: loadFromServer
+        };
+
+        let lastSentCursor = '';
+        function resolveCursorMode(target) {
+          if (isPanning) return 'grabbing';
+          if (!target || typeof target.closest !== 'function') return 'default';
+          if (target.closest('.btn:disabled')) return 'wait';
+          if (target.closest('.btn:not(:disabled), .error-card.clickable, .node-card.clickable, .hook-chip.clickable, .edge-hit.clickable')) {
+            return 'pointer';
+          }
+          return 'default';
+        }
+        function syncHostCursor(mode) {
+          if (mode === lastSentCursor) return;
+          lastSentCursor = mode;
+          window.__stackSagaBridge.setCursor(mode);
+        }
+        document.addEventListener('pointermove', function(e) {
+          syncHostCursor(resolveCursorMode(e.target));
+        }, { passive: true });
+        document.addEventListener('mouseover', function(e) {
+          syncHostCursor(resolveCursorMode(e.target));
+        }, { passive: true });
+        document.addEventListener('mousedown', function(e) {
+          syncHostCursor(resolveCursorMode(e.target));
+        }, { passive: true });
+        window.addEventListener('mouseup', function(e) {
+          syncHostCursor(resolveCursorMode(e.target));
+        }, { passive: true });
+        document.addEventListener('mouseleave', function() {
+          syncHostCursor('default');
+        });
+
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', loadFromServer);
+        } else {
+          loadFromServer();
+        }
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+package org.stacksaga.ide.flow
+
+import org.stacksaga.ide.model.ExecutionRuntime
+import org.stacksaga.ide.model.ExecutorCategory
+import org.stacksaga.ide.model.SagaValidationIssue
+
+enum class FlowNodeKind {
+    START_ENTRY,
+    COMMAND_EXECUTOR,
+    QUERY_EXECUTOR,
+    TERMINAL_COMPLETED
+}
+
+enum class StepExecutionMode {
+    SYNC_CONTINUOUS,
+    SYNC_PAUSED,
+    ASYNC_PAUSED
+}
+
+data class HookChainItem(
+    val id: String,
+    val className: String,
+    val qualifiedName: String,
+    val category: ExecutorCategory,
+    val executeFor: String?,
+    val filePath: String?,
+    val lineNumber: Int
+)
+
+data class FlowNode(
+    val id: String,
+    val label: String,
+    val qualifiedName: String?,
+    val kind: FlowNodeKind,
+    val runtime: ExecutionRuntime?,
+    val executeFor: String?,
+    val beanName: String?,
+    val filePath: String?,
+    val lineNumber: Int,
+    val preHooks: List<HookChainItem> = emptyList(),
+    val postHooks: List<HookChainItem> = emptyList()
+)
+
+data class FlowEdge(
+    val id: String,
+    val sourceId: String,
+    val targetId: String,
+    val eventName: String?,
+    val conditionLabel: String?,
+    val switchExpression: String? = null,
+    val executionMode: StepExecutionMode,
+    val isPauseResumeTransition: Boolean,
+    val filePath: String?,
+    val lineNumber: Int
+)
+
+data class SagaFlowGraph(
+    val domainEntityName: String,
+    val domainEntityQName: String,
+    val sagaName: String?,
+    val version: String?,
+    val nodes: List<FlowNode>,
+    val edges: List<FlowEdge>,
+    val validationIssues: List<SagaValidationIssue> = emptyList()
+)

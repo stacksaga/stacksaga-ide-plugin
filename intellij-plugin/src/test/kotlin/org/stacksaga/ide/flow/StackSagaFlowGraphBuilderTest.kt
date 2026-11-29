@@ -1,0 +1,375 @@
+package org.stacksaga.ide.flow
+
+import com.intellij.testFramework.LightProjectDescriptor
+import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
+import org.stacksaga.ide.model.ExecutorCategory
+import org.stacksaga.ide.model.ValidationSeverity
+import org.stacksaga.ide.psi.StackSagaPsiScanner
+
+class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
+
+    override fun getProjectDescriptor(): LightProjectDescriptor = JAVA_21
+
+    override fun setUp() {
+        super.setUp()
+        addStackSagaApiStubs()
+    }
+
+    fun testBuildsFlowGraphWithIfElseBranchesAsyncPauseAndHooks() {
+        val domainClass = myFixture.addClass(
+            """
+            package com.example.order;
+            import org.stacksaga.api.DomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntityVersion;
+
+            @SagaDomainEntity(
+                version = @SagaDomainEntityVersion(major = 2, minor = 1, patch = 0),
+                name = "OrderDomainEntity"
+            )
+            public class OrderDomainEntity extends DomainEntity {
+                public double getAmount() { return 0; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.order;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.QueryExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "user-service", value = "checkUser")
+            public class CheckUserQueryExecutor implements QueryExecutor<OrderDomainEntity> {
+                public ProcessStepManager<OrderDomainEntity> doProcess(OrderDomainEntity de, ProcessStepManager<OrderDomainEntity> stepManager) {
+                    if (de.getAmount() > 1000) {
+                        return stepManager.success("HIGH_VALUE_ORDER")
+                            .asSync()
+                            .noPause()
+                            .toNextExecutor(FraudReviewCommandExecutor.class);
+                    } else {
+                        return stepManager.success("STANDARD_ORDER")
+                            .asSync()
+                            .noPause()
+                            .toNextExecutor(MakePaymentCommandExecutor.class);
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.order;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "fraud-service", value = "fraudReview")
+            public class FraudReviewCommandExecutor implements CommandExecutor<OrderDomainEntity> {
+                public ProcessStepManager<OrderDomainEntity> doProcess(OrderDomainEntity de, ProcessStepManager<OrderDomainEntity> stepManager) {
+                    return stepManager.success("FRAUD_DISPATCHED")
+                        .asAsync()
+                        .invoker(key -> {}, null, Exception.class)
+                        .pauseUntilResume(null)
+                        .resumeToNextExecutor(MakePaymentCommandExecutor.class);
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.order;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.annotation.StartPreExecutor;
+            import org.stacksaga.annotation.StartPostExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "payment-service", value = "makePayment")
+            public class MakePaymentCommandExecutor implements CommandExecutor<OrderDomainEntity> {
+                public ProcessStepManager<OrderDomainEntity> doProcess(OrderDomainEntity de, ProcessStepManager<OrderDomainEntity> stepManager) {
+                    return stepManager.success("PAYMENT_COMPLETED")
+                        .asSync()
+                        .noPause()
+                        .complete();
+                }
+
+                @StartPreExecutor(AcquireTokenPreExecutor.class)
+                @StartPostExecutor(SendMailPostExecutor.class)
+                public Object doRevert(Object ctx, Object mgr) { return null; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.order;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.PreExecutor;
+
+            @SagaExecutor(executeFor = "auth-service", value = "acquireToken")
+            public class AcquireTokenPreExecutor implements PreExecutor<OrderDomainEntity, MakePaymentCommandExecutor> {}
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.order;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.PostExecutor;
+
+            @SagaExecutor(executeFor = "mail-service", value = "sendMail")
+            public class SendMailPostExecutor implements PostExecutor<OrderDomainEntity, MakePaymentCommandExecutor> {}
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.order;
+            import org.stacksaga.core.SagaTemplate;
+
+            public class PlaceOrderHandler {
+                private SagaTemplate<OrderDomainEntity> sagaTemplate;
+
+                public void placeOrder() {
+                    sagaTemplate.init(() -> new OrderDomainEntity())
+                        .configure(c -> c)
+                        .startWith(CheckUserQueryExecutor.class)
+                        .fireAndForget()
+                        .execute();
+                }
+            }
+            """.trimIndent()
+        )
+
+        val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+        assertEquals("OrderDomainEntity", graph.domainEntityName)
+        assertEquals("2.1.0", graph.version)
+
+        val nodeKinds = graph.nodes.associate { it.label to it.kind }
+        assertEquals(FlowNodeKind.START_ENTRY, nodeKinds["PlaceOrderHandler.placeOrder()"])
+        assertEquals(FlowNodeKind.QUERY_EXECUTOR, nodeKinds["CheckUserQueryExecutor"])
+        assertEquals(FlowNodeKind.COMMAND_EXECUTOR, nodeKinds["FraudReviewCommandExecutor"])
+        assertEquals(FlowNodeKind.COMMAND_EXECUTOR, nodeKinds["MakePaymentCommandExecutor"])
+        assertEquals(FlowNodeKind.TERMINAL_COMPLETED, nodeKinds["COMPLETED"])
+
+        val ifEdge = graph.edges.first { it.eventName == "HIGH_VALUE_ORDER" }
+        assertEquals("de.getAmount() > 1000", ifEdge.conditionLabel)
+        assertEquals("exec:com.example.order.FraudReviewCommandExecutor", ifEdge.targetId)
+        assertEquals(StepExecutionMode.SYNC_CONTINUOUS, ifEdge.executionMode)
+
+        val elseEdge = graph.edges.first { it.eventName == "STANDARD_ORDER" }
+        assertEquals("else", elseEdge.conditionLabel)
+        assertEquals("exec:com.example.order.MakePaymentCommandExecutor", elseEdge.targetId)
+
+        val asyncEdge = graph.edges.first { it.eventName == "FRAUD_DISPATCHED" }
+        assertEquals(StepExecutionMode.ASYNC_PAUSED, asyncEdge.executionMode)
+        assertTrue(asyncEdge.isPauseResumeTransition)
+
+        val paymentNode = graph.nodes.first { it.label == "MakePaymentCommandExecutor" }
+        assertEquals(listOf("AcquireTokenPreExecutor"), paymentNode.preHooks.map { it.className })
+        assertEquals(listOf(ExecutorCategory.PRE), paymentNode.preHooks.map { it.category })
+        assertEquals(listOf("SendMailPostExecutor"), paymentNode.postHooks.map { it.className })
+
+        val json = StackSagaFlowJson.toJson(graph)
+        assertTrue(json.contains("\"conditionLabel\":\"de.getAmount() > 1000\""))
+        assertTrue(json.contains("\"conditionLabel\":\"else\""))
+    }
+
+    fun testBuildsFlowGraphWithSwitchCaseConditions() {
+        val domainClass = myFixture.addClass(
+            """
+            package com.example.billing;
+            import org.stacksaga.api.DomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntityVersion;
+
+            @SagaDomainEntity(
+                version = @SagaDomainEntityVersion(major = 1, minor = 0, patch = 0),
+                name = "BillingDomain"
+            )
+            public class BillingDomain extends DomainEntity {
+                public int getTier() { return 1; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.billing;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.QueryExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "billing", value = "routeByTier")
+            public class RouteByTierExecutor implements QueryExecutor<BillingDomain> {
+                public ProcessStepManager<BillingDomain> doProcess(BillingDomain de, ProcessStepManager<BillingDomain> stepManager) {
+                    switch (de.getTier()) {
+                        case 1:
+                            return stepManager.success("TIER_ONE").asSync().noPause().toNextExecutor(TierOneExecutor.class);
+                        case 2:
+                            return stepManager.success("TIER_TWO").asSync().noPause().complete();
+                        default:
+                            return stepManager.success("TIER_DEFAULT").asSync().noPause().complete();
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.billing;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "billing", value = "tierOne")
+            public class TierOneExecutor implements CommandExecutor<BillingDomain> {
+                public ProcessStepManager<BillingDomain> doProcess(BillingDomain de, ProcessStepManager<BillingDomain> stepManager) {
+                    return stepManager.success("DONE").asSync().noPause().complete();
+                }
+            }
+            """.trimIndent()
+        )
+
+        val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+        val switchEdges = graph.edges.filter { it.sourceId == "exec:com.example.billing.RouteByTierExecutor" }
+        assertEquals(3, switchEdges.size)
+        assertEquals(listOf("case 1", "case 2", "default"), switchEdges.map { it.conditionLabel })
+        assertTrue(switchEdges.all { it.switchExpression == "de.getTier()" })
+    }
+
+    fun testBlocksFlowGraphOnReturnNullDuplicateNameAndCompileError() {
+        val domainClass = myFixture.addClass(
+            """
+            package com.example.broken;
+            import org.stacksaga.api.DomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntityVersion;
+
+            @SagaDomainEntity(
+                version = @SagaDomainEntityVersion(major = 1, minor = 0, patch = 0),
+                name = "BrokenDomain"
+            )
+            public class BrokenDomain extends DomainEntity {
+                public boolean isReady() { return false; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.broken;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "svc-a", value = "sharedName")
+            public class FirstExecutor implements CommandExecutor<BrokenDomain> {
+                public ProcessStepManager<BrokenDomain> doProcess(BrokenDomain de, ProcessStepManager<BrokenDomain> stepManager) {
+                    if (de.isReady()) {
+                        return stepManager.success("OK").asSync().noPause().toNextExecutor(SecondExecutor.class);
+                    } else {
+                        return null;
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.broken;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "svc-b", value = "sharedName")
+            public class SecondExecutor implements CommandExecutor<BrokenDomain> {
+                public ProcessStepManager<BrokenDomain> doProcess(BrokenDomain de, ProcessStepManager<BrokenDomain> stepManager) {
+                    return stepManager.success("bad event!").asSync().noPause().complete();
+                }
+            }
+            """.trimIndent()
+        )
+
+        val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+        assertTrue("Graph nodes must be empty when domain has errors", graph.nodes.isEmpty())
+        assertTrue("Graph edges must be empty when domain has errors", graph.edges.isEmpty())
+
+        val errorCodes = graph.validationIssues
+            .filter { it.severity == ValidationSeverity.ERROR }
+            .map { it.code }
+            .toSet()
+        assertTrue("Expected NULL_RETURN_IN_DOPROCESS in $errorCodes", "NULL_RETURN_IN_DOPROCESS" in errorCodes)
+        assertTrue("Expected DUPLICATE_EXECUTOR_NAME in $errorCodes", "DUPLICATE_EXECUTOR_NAME" in errorCodes)
+        assertTrue("Expected INVALID_EVENT_NAME in $errorCodes", "INVALID_EVENT_NAME" in errorCodes)
+
+        val scanned = StackSagaPsiScanner(project).scan().first { it.className == "BrokenDomain" }
+        assertTrue("ToolWindow model should carry errorCount >= 3", scanned.errorCount >= 3)
+    }
+
+    private fun addStackSagaApiStubs() {
+        myFixture.addClass("package org.stacksaga.api; public abstract class DomainEntity {}")
+        myFixture.addClass("package org.stacksaga.annotation; public @interface SagaDomainEntityVersion { int major(); int minor(); int patch(); }")
+        myFixture.addClass("package org.stacksaga.annotation; public @interface SagaDomainEntity { SagaDomainEntityVersion version(); String name(); }")
+        myFixture.addClass("package org.stacksaga.annotation; public @interface SagaExecutor { String executeFor(); String value(); }")
+        myFixture.addClass("package org.stacksaga.annotation; public @interface StartPreExecutor { Class<?> value(); }")
+        myFixture.addClass("package org.stacksaga.annotation; public @interface StartPostExecutor { Class<?> value(); }")
+        myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface SagaExecutor<DE extends DomainEntity> {}")
+        myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface CommandExecutor<DE extends DomainEntity> extends SagaExecutor<DE> {}")
+        myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface QueryExecutor<DE extends DomainEntity> extends SagaExecutor<DE> {}")
+        myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface PreExecutor<DE extends DomainEntity, E> extends SagaExecutor<DE> {}")
+        myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface PostExecutor<DE extends DomainEntity, E> extends SagaExecutor<DE> {}")
+        myFixture.addClass(
+            """
+            package org.stacksaga.api.step;
+            import org.stacksaga.api.DomainEntity;
+            import java.util.function.Consumer;
+            public interface ProcessStepManager<DE extends DomainEntity> {
+                ExecutionModeStage<DE> success(String event);
+                interface ExecutionModeStage<DE extends DomainEntity> {
+                    LifecycleStage<DE> asSync();
+                    AsyncInvokerStage<DE> asAsync();
+                }
+                interface AsyncInvokerStage<DE extends DomainEntity> {
+                    PauseStage<DE> invoker(Consumer<String> invoker, Object retention, Class<? extends Exception> ex);
+                }
+                interface LifecycleStage<DE extends DomainEntity> extends PauseStage<DE> {
+                    ContinuousRoutingStage<DE> noPause();
+                }
+                interface PauseStage<DE extends DomainEntity> {
+                    ResumeRoutingStage<DE> pauseUntilResume(Object duration);
+                }
+                interface ContinuousRoutingStage<DE extends DomainEntity> {
+                    ProcessStepManager<DE> toNextExecutor(Class<?> next);
+                    ProcessStepManager<DE> complete();
+                }
+                interface ResumeRoutingStage<DE extends DomainEntity> {
+                    ProcessStepManager<DE> resumeToNextExecutor(Class<?> next);
+                    ProcessStepManager<DE> resumeToComplete();
+                }
+            }
+            """.trimIndent()
+        )
+        myFixture.addClass(
+            """
+            package org.stacksaga.core;
+            import org.stacksaga.api.DomainEntity;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            public interface SagaTemplate<DE extends DomainEntity> {
+                ConfigStage<DE> init(Supplier<DE> supplier);
+                interface ConfigStage<DE extends DomainEntity> { StartWithSpec<DE> configure(Function<Object, Object> fn); }
+                interface StartWithSpec<DE extends DomainEntity> { ExecutionModeSpec<DE> startWith(Class<?> executor); }
+                interface ExecutionModeSpec<DE extends DomainEntity> { FireSpec fireAndForget(); }
+                interface FireSpec { String execute(); }
+            }
+            """.trimIndent()
+        )
+    }
+}

@@ -1,0 +1,23 @@
+# Gradle & Kotlin & IntelliJ Platform Cache/Sandbox
+.gradle/
+**/.gradle/
+**/.kotlin/
+**/.intellijPlatform/
+**/build/
+!**/gradle/wrapper/gradle-wrapper.jar
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# Node / VS Code
+node_modules/
+dist/
+*.vsix
+
+# OS
+.DS_Store
+Thumbs.db

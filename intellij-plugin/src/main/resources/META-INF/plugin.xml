@@ -1,0 +1,54 @@
+<idea-plugin>
+    <id>org.stacksaga.ide.intellij</id>
+    <name>StackSaga</name>
+    <vendor email="support@stacksaga.org" url="https://www.stacksaga.org">StackSaga</vendor>
+
+    <description><![CDATA[
+        Developer experience plugin for the <b>StackSaga</b> distributed saga orchestration framework.
+        <br/><br/>
+        Provides the <b>StackSaga Explorer</b> ToolWindow to browse and navigate:
+        <ul>
+            <li><code>@SagaDomainEntity</code> domain entities with version and name metadata</li>
+            <li>Command, Query, Reactive, Pre-Revert, and Post-Revert Saga Executors</li>
+            <li><code>TransactionEventListener</code> and <code>ReactiveTransactionEventListener</code> implementations</li>
+            <li><code>SagaTemplate</code> initiation, resumption, and state-query call sites</li>
+        </ul>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.java</depends>
+    <depends>com.intellij.modules.jcef</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="StackSaga"
+                    anchor="right"
+                    icon="org.stacksaga.ide.icons.StackSagaIcons.ToolWindow"
+                    factoryClass="org.stacksaga.ide.ui.StackSagaToolWindowFactory"/>
+
+        <iconProvider implementation="org.stacksaga.ide.icons.StackSagaClassIconProvider"
+                      order="first"/>
+
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="org.stacksaga.ide.navigation.StackSagaLineMarkerProvider"/>
+
+        <localInspection language="JAVA"
+                         groupName="StackSaga"
+                         shortName="StackSagaComponent"
+                         displayName="StackSaga Component &amp; Contract Validation"
+                         enabledByDefault="true"
+                         level="ERROR"
+                         implementationClass="org.stacksaga.ide.inspection.StackSagaComponentInspection"/>
+
+        <localInspection language="JAVA"
+                         groupName="StackSaga"
+                         shortName="StackSagaFlowSafety"
+                         displayName="StackSaga Flow &amp; Immutability Safety"
+                         enabledByDefault="true"
+                         level="ERROR"
+                         implementationClass="org.stacksaga.ide.inspection.StackSagaFlowSafetyInspection"/>
+
+        <fileEditorProvider implementation="org.stacksaga.ide.flow.ui.StackSagaFlowFileEditorProvider"/>
+
+        <fileIconProvider implementation="org.stacksaga.ide.flow.ui.StackSagaFlowTabIconProvider"/>
+    </extensions>
+</idea-plugin>
