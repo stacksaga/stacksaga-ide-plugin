@@ -1208,40 +1208,99 @@
        */
       function layoutLeftToRight(nodes, edges, isRollback) {
         const nodeMap = new Map(nodes.map(n => [n.id, n]));
-        const outMap = new Map(nodes.map(n => [n.id, []]));
+        const outEdgeObjs = new Map(nodes.map(n => [n.id, []]));
         const inEdges = new Map(nodes.map(n => [n.id, []]));
         const inDeg = new Map(nodes.map(n => [n.id, 0]));
 
-        edges.forEach(e => {
+        edges.forEach((e, idx) => {
           if (nodeMap.has(e.sourceId) && nodeMap.has(e.targetId)) {
-            outMap.get(e.sourceId).push(e.targetId);
+            outEdgeObjs.get(e.sourceId).push({ e, idx });
             inEdges.get(e.targetId).push(e);
             inDeg.set(e.targetId, (inDeg.get(e.targetId) || 0) + 1);
           }
         });
 
-        const layerOf = new Map();
-        const roots = nodes.filter(n => n.kind === 'START_ENTRY' || (inDeg.get(n.id) || 0) === 0);
-        const queue = (roots.length ? roots : nodes.slice(0, 1)).map(n => n.id);
-        queue.forEach(id => layerOf.set(id, 0));
+        // Preserve real execution order from START: classify DFS back-edges to already-active ancestors
+        const roots = [
+          ...nodes.filter(n => n.kind === 'START_ENTRY'),
+          ...nodes.filter(n => n.kind !== 'START_ENTRY' && (inDeg.get(n.id) || 0) === 0)
+        ];
+        const dfsColor = new Map(nodes.map(n => [n.id, 0])); // 0=unvisited, 1=visiting, 2=done
+        const backEdgeIdxSet = new Set();
 
-        const visitCount = new Map();
-        while (queue.length) {
-          const cur = queue.shift();
-          const curLayer = layerOf.get(cur) || 0;
-          for (const nxt of (outMap.get(cur) || [])) {
-            const seen = (visitCount.get(`${cur}->${nxt}`) || 0) + 1;
-            if (seen > 2) continue;
-            visitCount.set(`${cur}->${nxt}`, seen);
-            const candidateLayer = curLayer + 1;
-            if (!layerOf.has(nxt) || (candidateLayer > layerOf.get(nxt) && candidateLayer <= nodes.length)) {
-              layerOf.set(nxt, candidateLayer);
-              queue.push(nxt);
+        const classifyCyclesDfs = (startId) => {
+          if (dfsColor.get(startId) !== 0) return;
+          const stack = [{ id: startId, iterIdx: 0 }];
+          dfsColor.set(startId, 1);
+          while (stack.length > 0) {
+            const top = stack[stack.length - 1];
+            const outs = outEdgeObjs.get(top.id) || [];
+            if (top.iterIdx >= outs.length) {
+              dfsColor.set(top.id, 2);
+              stack.pop();
+              continue;
             }
+            const { e, idx } = outs[top.iterIdx++];
+            const nxt = e.targetId;
+            const c = dfsColor.get(nxt) || 0;
+            if (c === 1) {
+              backEdgeIdxSet.add(idx);
+            } else if (c === 0) {
+              dfsColor.set(nxt, 1);
+              stack.push({ id: nxt, iterIdx: 0 });
+            }
+          }
+        };
+
+        roots.forEach(r => classifyCyclesDfs(r.id));
+        nodes.forEach(n => classifyCyclesDfs(n.id));
+
+        // Longest-path layering on the cycle-free forward DAG (guarantees forward order from START)
+        const fwdOut = new Map(nodes.map(n => [n.id, []]));
+        const fwdInDeg = new Map(nodes.map(n => [n.id, 0]));
+        edges.forEach((e, idx) => {
+          if (backEdgeIdxSet.has(idx)) return;
+          if (nodeMap.has(e.sourceId) && nodeMap.has(e.targetId)) {
+            fwdOut.get(e.sourceId).push(e.targetId);
+            fwdInDeg.set(e.targetId, (fwdInDeg.get(e.targetId) || 0) + 1);
+          }
+        });
+
+        const layerOf = new Map();
+        const topoQueue = [];
+        nodes.forEach(n => {
+          if ((fwdInDeg.get(n.id) || 0) === 0) {
+            layerOf.set(n.id, 0);
+            topoQueue.push(n.id);
+          }
+        });
+
+        while (topoQueue.length > 0) {
+          const cur = topoQueue.shift();
+          const curLayer = layerOf.get(cur) || 0;
+          for (const nxt of (fwdOut.get(cur) || [])) {
+            const candidate = curLayer + 1;
+            if (!layerOf.has(nxt) || candidate > layerOf.get(nxt)) {
+              layerOf.set(nxt, candidate);
+            }
+            const rem = (fwdInDeg.get(nxt) || 0) - 1;
+            fwdInDeg.set(nxt, rem);
+            if (rem === 0) topoQueue.push(nxt);
           }
         }
         nodes.forEach(n => {
           if (!layerOf.has(n.id)) layerOf.set(n.id, 0);
+        });
+
+        // Always keep COMPLETED in the rightmost terminal column
+        const nonTerminalLayers = nodes
+          .filter(n => n.kind !== 'TERMINAL_COMPLETED')
+          .map(n => layerOf.get(n.id) ?? 0);
+        const maxNonTerminalLayer = nonTerminalLayers.length ? Math.max(...nonTerminalLayers) : 0;
+        nodes.forEach(n => {
+          if (n.kind === 'TERMINAL_COMPLETED') {
+            layerOf.set(n.id, Math.max(layerOf.get(n.id) ?? 0, maxNonTerminalLayer + 1));
+          }
         });
 
         const layers = new Map();
@@ -1591,8 +1650,63 @@
         });
 
         // 4. Build orthogonal polylines and candidate horizontal label anchors
-        let backEdgeSeq = 0;
         const globalTopNodeY = allPositionsList.length ? Math.min(...allPositionsList.map(p => p.y)) : 38;
+        const minBypassY = bypassInfo.size ? Math.min(...Array.from(bypassInfo.values())) : globalTopNodeY;
+        const topBackFloorY = Math.min(globalTopNodeY, minBypassY);
+
+        // Spread back-edge top ports so multiple loop edges to/from the same node never overlap
+        const backOutBuckets = new Map();
+        const backInBuckets = new Map();
+        const backEdgeEntries = [];
+
+        validEdges.forEach((edge, idx) => {
+          const srcPos = positions.get(edge.sourceId);
+          const dstPos = positions.get(edge.targetId);
+          if (dstPos.layer > srcPos.layer) return;
+          const fromId = isRollback ? edge.targetId : edge.sourceId;
+          const toId = isRollback ? edge.sourceId : edge.targetId;
+          const fromPos = positions.get(fromId);
+          const toPos = positions.get(toId);
+          const entry = { edge, idx, fromId, toId, spanPx: Math.abs((fromPos.x + fromPos.w / 2) - (toPos.x + toPos.w / 2)) };
+          backEdgeEntries.push(entry);
+
+          if (!backOutBuckets.has(fromId)) backOutBuckets.set(fromId, []);
+          backOutBuckets.get(fromId).push({ idx, otherX: toPos.x + toPos.w / 2 });
+          if (!backInBuckets.has(toId)) backInBuckets.set(toId, []);
+          backInBuckets.get(toId).push({ idx, otherX: fromPos.x + fromPos.w / 2 });
+        });
+
+        const backStartPts = new Map();
+        const backEndPts = new Map();
+        const assignTopPorts = (buckets, outMap) => {
+          buckets.forEach((items, nodeId) => {
+            items.sort((a, b) => a.otherX - b.otherX || a.idx - b.idx);
+            const pos = positions.get(nodeId);
+            const node = nodeById.get(nodeId);
+            const cx = pos.x + pos.w / 2;
+            const maxSpan = node?.kind === 'DECISION_DIAMOND' ? Math.max(12, pos.w * 0.44) : Math.max(18, pos.w - 44);
+            const step = items.length > 1 ? Math.min(22, maxSpan / (items.length - 1)) : 0;
+            const startOffset = -((items.length - 1) * step) / 2;
+            items.forEach((item, i) => {
+              const offset = startOffset + i * step;
+              const px = cx + offset;
+              const py = node?.kind === 'DECISION_DIAMOND'
+                ? pos.y + (Math.abs(offset) / Math.max(1, pos.w / 2)) * (pos.h / 2)
+                : pos.y;
+              outMap.set(item.idx, { x: px, y: py });
+            });
+          });
+        };
+        assignTopPorts(backOutBuckets, backStartPts);
+        assignTopPorts(backInBuckets, backEndPts);
+
+        // Sort shorter loop-backs closer to the diagram, wider loop-backs above them (zero horizontal crossings)
+        backEdgeEntries.sort((a, b) => a.spanPx - b.spanPx || a.idx - b.idx);
+        const backArcYMap = new Map();
+        backEdgeEntries.forEach((entry, seq) => {
+          backArcYMap.set(entry.idx, topBackFloorY - 40 - seq * 48);
+        });
+
         const routed = [];
 
         validEdges.forEach((edge, idx) => {
@@ -1605,13 +1719,17 @@
           let pts;
           const labelCandidates = [];
           if (isBackEdge) {
-            const arcY = Math.min(srcPos.y, dstPos.y, globalTopNodeY) - 34 - (backEdgeSeq++) * 30;
-            const x1 = isRollback ? (dstPos.x + dstPos.w / 2) : (srcPos.x + srcPos.w / 2);
-            const y1 = isRollback ? dstPos.y : srcPos.y;
-            const x2 = isRollback ? (srcPos.x + srcPos.w / 2) : (dstPos.x + dstPos.w / 2);
-            const y2 = isRollback ? srcPos.y : dstPos.y;
-            pts = [[x1, y1], [x1, arcY], [x2, arcY], [x2, y2]];
-            labelCandidates.push({ x: (x1 + x2) / 2, y: arcY });
+            const p1 = backStartPts.get(idx) || {
+              x: isRollback ? (dstPos.x + dstPos.w / 2) : (srcPos.x + srcPos.w / 2),
+              y: isRollback ? dstPos.y : srcPos.y
+            };
+            const p2 = backEndPts.get(idx) || {
+              x: isRollback ? (srcPos.x + srcPos.w / 2) : (dstPos.x + dstPos.w / 2),
+              y: isRollback ? srcPos.y : dstPos.y
+            };
+            const arcY = backArcYMap.get(idx) ?? (topBackFloorY - 40);
+            pts = [[p1.x, p1.y], [p1.x, arcY], [p2.x, arcY], [p2.x, p2.y]];
+            labelCandidates.push({ x: (p1.x + p2.x) / 2, y: arcY });
           } else if (isRollback) {
             const sx = dstPos.x;
             const sy = exitMeta.get(idx)?.y ?? (dstPos.y + dstPos.h / 2);
@@ -1706,8 +1824,8 @@
             maxY = Math.max(maxY, y);
           });
           r.labelCandidates.forEach(c => {
-            minY = Math.min(minY, c.y - 20);
-            maxY = Math.max(maxY, c.y + 20);
+            minY = Math.min(minY, c.y - 26);
+            maxY = Math.max(maxY, c.y + 26);
           });
         });
         const topShift = minY < 30 ? (30 - minY) : 0;
