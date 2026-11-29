@@ -22,8 +22,7 @@
       --cond-bg: #352b16;
       --cond-border: #fab005;
       --cond-text: #ffd43b;
-      --edge: #7b8394;
-      --grid-dot: rgba(255,255,255,0.06);
+      --edge: #28b76b;
       --btn-hover-bg: rgba(40, 183, 107, 0.14);
       --hover-glow: rgba(40, 183, 107, 0.34);
       --cond-glow: rgba(250, 176, 5, 0.38);
@@ -50,8 +49,7 @@
       --cond-bg: #fff8e1;
       --cond-border: #f59f00;
       --cond-text: #9c5700;
-      --edge: #868e96;
-      --grid-dot: rgba(0,0,0,0.06);
+      --edge: #1d9a57;
       --btn-hover-bg: rgba(29, 154, 87, 0.10);
       --hover-glow: rgba(29, 154, 87, 0.28);
       --cond-glow: rgba(245, 159, 0, 0.32);
@@ -386,8 +384,6 @@
       flex: 1;
       overflow: hidden;
       background-color: var(--bg);
-      background-image: radial-gradient(var(--grid-dot) 1.2px, transparent 1.2px);
-      background-size: 20px 20px;
       isolation: isolate;
       contain: strict;
       cursor: grab;
@@ -1919,7 +1915,7 @@
               targetId: revertedId,
               eventName: 'ROLLBACK DONE',
               branchLabel: null,
-              isPauseResumeTransition: true,
+              isPauseResumeTransition: false,
               filePath: fromUnit.revPath,
               lineNumber: fromUnit.revLine
             });
@@ -1944,7 +1940,7 @@
               branchLabel: skipLabel,
               isSkipLabel: Boolean(skipLabel),
               skippedQueries: skippedList,
-              isPauseResumeTransition: true,
+              isPauseResumeTransition: false,
               filePath: toUnit.revPath,
               lineNumber: toUnit.revLine
             });
@@ -3812,12 +3808,12 @@
           const strokeColor = isFailDrop ? c.err :
                               isPairGuide ? c.post :
                               isEdgeRollback ? (isPreHookEdge ? c.pre : c.post) :
-                              (isBranch ? c.condBorder : c.edge);
+                              c.edge;
           const markerEnd = isFailDrop ? 'url(#arrowFail)' :
                             isPairGuide ? 'url(#arrowRevert)' :
                             isEdgeRollback ? (isPreHookEdge ? 'url(#arrowPre)' : 'url(#arrowRevert)') :
-                            (isBranch ? 'url(#arrowCond)' : 'url(#arrowForward)');
-          const dash = edge.isPauseResumeTransition || isFailDrop || isPairGuide || (isEdgeRollback && !edge.isHookLink) ? '6,4' : undefined;
+                            'url(#arrowForward)';
+          const dash = (!isEdgeRollback && edge.isPauseResumeTransition) || isFailDrop || isPairGuide ? '6,4' : undefined;
 
           let simEdgeClass = '';
           if (simState) {
@@ -3870,7 +3866,7 @@
             d,
             fill: 'none',
             stroke: strokeColor,
-            'stroke-width': isFailDrop ? 2.4 : (isBranch ? 2 : 1.7),
+            'stroke-width': isFailDrop ? 2.4 : 1.7,
             'stroke-dasharray': dash,
             'marker-end': markerEnd
           }));
