@@ -2956,10 +2956,10 @@
           const bandMaxY = Math.max(srcY, dstPos.y + dstPos.h / 2) + 18;
           const blocking = inter.filter(lp => !(lp.pos.y + lp.pos.h < bandMinY || lp.pos.y > bandMaxY));
           if (blocking.length > 0) {
-            const allMaxY = Math.max(...inter.map(lp => lp.pos.y + lp.pos.h), maxLowerY);
-            let candY = allMaxY + 32;
-            while (usedLowerBypass.some(t => !(t.maxL <= dstPos.layer || t.minL >= srcPos.layer) && Math.abs(t.y - candY) < 34)) {
-              candY += 36;
+            const allMaxY = Math.max(...inter.map(lp => lp.pos.y + lp.pos.h));
+            let candY = allMaxY + 38;
+            while (usedLowerBypass.some(t => !(t.maxL <= dstPos.layer || t.minL >= srcPos.layer) && Math.abs(t.y - candY) < 38)) {
+              candY += 40;
             }
             usedLowerBypass.push({ minL: dstPos.layer, maxL: srcPos.layer, y: candY });
             lowerBypassYMap.set(idx, candY);
@@ -3013,6 +3013,7 @@
           return Math.abs(targetX - sp.x) <= Math.abs(targetX - ep.x) ? sp.y : ep.y;
         };
 
+        const usedEntryBypassTracks = new Map();
         lifoRawEdges.forEach((edge, idx) => {
           const srcPos = positions.get(edge.sourceId);
           const dstPos = positions.get(edge.targetId);
@@ -3031,8 +3032,11 @@
           let pts;
           let lx, ly;
           if (bypassY != null) {
-            const ex = sp.x - 22;
-            const en = ep.x + 22;
+            const trackRank = usedEntryBypassTracks.get(edge.targetId) || 0;
+            usedEntryBypassTracks.set(edge.targetId, trackRank + 1);
+            const ex = (edge.fromTreeMinX != null) ? Math.min(sp.x - 22, edge.fromTreeMinX - 24) : (sp.x - 22);
+            const enBase = (edge.toTreeMaxX != null) ? Math.max(ep.x + 22, edge.toTreeMaxX + 26) : (ep.x + 22);
+            const en = Math.min(ex - 24, enBase + trackRank * 20);
             pts = [[sp.x, sp.y], [ex, sp.y], [ex, bypassY], [en, bypassY], [en, ep.y], [ep.x, ep.y]];
             lx = (ex + en) / 2;
             ly = bypassY;
@@ -3549,6 +3553,80 @@
           if (!layerOf.has(n.id)) layerOf.set(n.id, 0);
         });
 
+        // Stagger multiple next executors onto sequential horizontal columns (one after another)
+        // so each Command/Query executor owns its own vertical column in Unified & Forward views
+        const branchRowShiftByPair = new Map();
+        if (!isRollback) {
+          const remDepthMemo = new Map();
+          const getRemDepth = (nid) => {
+            if (remDepthMemo.has(nid)) return remDepthMemo.get(nid);
+            const node = nodeMap.get(nid);
+            if (!node || node.kind === 'TERMINAL_COMPLETED') {
+              remDepthMemo.set(nid, 0);
+              return 0;
+            }
+            let best = 0;
+            (fwdOut.get(nid) || []).forEach(cid => {
+              const cn = nodeMap.get(cid);
+              if (cn && cn.kind !== 'TERMINAL_COMPLETED') {
+                best = Math.max(best, 1 + getRemDepth(cid));
+              }
+            });
+            remDepthMemo.set(nid, best);
+            return best;
+          };
+
+          const isExecKind = n => n.kind === 'COMMAND_EXECUTOR' || n.kind === 'QUERY_EXECUTOR';
+          const pushMonotonic = (startId) => {
+            const mq = [startId];
+            while (mq.length > 0) {
+              const u = mq.shift();
+              const uL = layerOf.get(u) || 0;
+              for (const v of (fwdOut.get(u) || [])) {
+                const vn = nodeMap.get(v);
+                if (!vn || vn.kind === 'TERMINAL_COMPLETED') continue;
+                if ((layerOf.get(v) || 0) <= uL) {
+                  layerOf.set(v, uL + 1);
+                  mq.push(v);
+                }
+              }
+            }
+          };
+
+          const nodeOrderIdx = new Map(nodes.map((n, i) => [n.id, i]));
+          let layerCursor = 0;
+          let safety = 0;
+          while (safety++ < nodes.length * 6) {
+            const execsAtL = nodes.filter(n => isExecKind(n) && layerOf.get(n.id) === layerCursor);
+            if (execsAtL.length > 1) {
+              // Shorter leaf branches occupy earlier columns so continuing chains extend rightward cleanly
+              execsAtL.sort((a, b) =>
+                (getRemDepth(a.id) - getRemDepth(b.id)) ||
+                ((nodeOrderIdx.get(a.id) || 0) - (nodeOrderIdx.get(b.id) || 0))
+              );
+              for (let k = 1; k < execsAtL.length; k++) {
+                const exNode = execsAtL[k];
+                layerOf.set(exNode.id, layerCursor + k);
+                pushMonotonic(exNode.id);
+              }
+            }
+            const hasHigher = nodes.some(n => n.kind !== 'TERMINAL_COMPLETED' && (layerOf.get(n.id) || 0) > layerCursor);
+            if (!hasHigher) break;
+            layerCursor++;
+          }
+
+          // Spread multi-target fan-outs onto cleanly stepped rows vertically as well
+          fwdOut.forEach((targets, srcId) => {
+            const uniqueTargets = [...new Set(targets)].filter(tid => nodeMap.get(tid)?.kind !== 'TERMINAL_COMPLETED');
+            if (uniqueTargets.length > 1) {
+              uniqueTargets.sort((a, b) => (layerOf.get(a) || 0) - (layerOf.get(b) || 0));
+              uniqueTargets.forEach((tid, k) => {
+                if (k > 0) branchRowShiftByPair.set(`${srcId}->${tid}`, k * 124);
+              });
+            }
+          });
+        }
+
         // Always keep COMPLETED in the rightmost terminal column
         const nonTerminalLayers = nodes
           .filter(n => n.kind !== 'TERMINAL_COMPLETED')
@@ -3653,7 +3731,8 @@
               if (inc.length > 0) {
                 const avgCenter = inc.reduce((acc, e) => {
                   const pCenter = yCenters.get(e.sourceId) ?? cursorY;
-                  const branchShift = e.branchPort === 'bottom' ? 56 : 0;
+                  const fanShift = branchRowShiftByPair.get(`${e.sourceId}->${n.id}`);
+                  const branchShift = fanShift != null ? fanShift : (e.branchPort === 'bottom' ? 56 : 0);
                   return acc + pCenter + branchShift;
                 }, 0) / inc.length;
                 desiredY = avgCenter - sz.h / 2;
