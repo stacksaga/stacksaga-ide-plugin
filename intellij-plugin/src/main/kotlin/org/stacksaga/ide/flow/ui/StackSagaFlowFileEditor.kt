@@ -3,7 +3,6 @@ package org.stacksaga.ide.flow.ui
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.LogicalPosition
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.fileChooser.FileChooserFactory
@@ -21,6 +20,7 @@ import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Computable
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -161,35 +161,20 @@ class StackSagaFlowFileEditor(
         exchange.close()
     }
 
-    private fun commitDocumentsOnEdt() {
-        val app = ApplicationManager.getApplication()
-        if (app.isDispatchThread) {
-            if (!project.isDisposed) {
-                PsiDocumentManager.getInstance(project).commitAllDocuments()
-            }
-        } else {
-            app.invokeAndWait({
-                if (!project.isDisposed) {
-                    PsiDocumentManager.getInstance(project).commitAllDocuments()
-                }
-            }, ModalityState.any())
-        }
-    }
-
     private fun computeGraphPayloadJson(): String {
         val isLight = JBColor.isBright()
         if (project.isDisposed) return """{"isLightTheme":$isLight,"graph":null}"""
         return try {
-            commitDocumentsOnEdt()
             DumbService.getInstance(project).waitForSmartMode()
 
-            val graphJson = ReadAction.compute<String?, Throwable> {
+            val graphJson = PsiDocumentManager.getInstance(project).commitAndRunReadAction(Computable<String?> {
+                if (project.isDisposed) return@Computable null
                 val domainClass = JavaPsiFacade.getInstance(project)
                     .findClass(virtualFile.domainEntityQName, GlobalSearchScope.projectScope(project))
-                    ?: return@compute null
+                    ?: return@Computable null
                 val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
                 StackSagaFlowJson.toJson(graph)
-            }
+            })
             if (graphJson != null) {
                 """{"isLightTheme":$isLight,"graph":$graphJson}"""
             } else {
@@ -268,7 +253,7 @@ class StackSagaFlowFileEditor(
                     )
                 )
                 val textEditor = (composite.allEditors.firstOrNull { it is TextEditor } as? TextEditor)
-                    ?: (targetWindow.findFileComposite(vFile)?.allEditors?.firstOrNull { it is TextEditor } as? TextEditor)
+                    ?: (targetWindow.getComposite(vFile)?.allEditors?.firstOrNull { it is TextEditor } as? TextEditor)
                     ?: (manager.getSelectedEditor(vFile) as? TextEditor)
 
                 if (textEditor != null) {
@@ -292,9 +277,9 @@ class StackSagaFlowFileEditor(
                     if (!project.isDisposed) {
                         mainFrame.toFront()
                     }
-                }, ModalityState.any())
+                }, ModalityState.defaultModalityState())
             }
-        }, ModalityState.any())
+        }, ModalityState.defaultModalityState())
     }
 
     private fun handleSaveExportFile(
@@ -322,7 +307,7 @@ class StackSagaFlowFileEditor(
             } catch (ex: Exception) {
                 Messages.showErrorDialog(project, "Failed to save ${extension.uppercase()}: ${ex.message}", "Save ${extension.uppercase()} Error")
             }
-        }, ModalityState.any())
+        }, ModalityState.defaultModalityState())
     }
 
     private fun handleCursorChange(mode: String) {
