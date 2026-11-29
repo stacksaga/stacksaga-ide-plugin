@@ -17,6 +17,18 @@ enum class StepExecutionMode {
     ASYNC_PAUSED
 }
 
+data class HookTransition(
+    val targetHookId: String? = null,
+    val isToDefaultExecutor: Boolean = false,
+    val eventName: String? = null,
+    val conditionLabel: String? = null,
+    val switchExpression: String? = null,
+    val executionMode: StepExecutionMode = StepExecutionMode.SYNC_CONTINUOUS,
+    val isPauseResumeTransition: Boolean = false,
+    val filePath: String? = null,
+    val lineNumber: Int = 1
+)
+
 data class HookChainItem(
     val id: String,
     val className: String,
@@ -26,7 +38,8 @@ data class HookChainItem(
     val executeFor: String?,
     val filePath: String?,
     val lineNumber: Int,
-    val revertLineNumber: Int? = null
+    val revertLineNumber: Int? = null,
+    val transitions: List<HookTransition> = emptyList()
 )
 
 data class FlowNode(

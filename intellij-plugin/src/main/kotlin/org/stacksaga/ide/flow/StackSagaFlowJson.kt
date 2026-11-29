@@ -59,7 +59,23 @@ object StackSagaFlowJson {
         field("executeFor", h.executeFor); append(',')
         field("filePath", h.filePath); append(',')
         append("\"lineNumber\":").append(h.lineNumber).append(',')
-        append("\"revertLineNumber\":").append(h.revertLineNumber?.toString() ?: "null")
+        append("\"revertLineNumber\":").append(h.revertLineNumber?.toString() ?: "null").append(',')
+        append("\"transitions\":[")
+        h.transitions.forEachIndexed { idx, t -> if (idx > 0) append(','); appendHookTransition(t) }
+        append("]}")
+    }
+
+    private fun StringBuilder.appendHookTransition(t: HookTransition) {
+        append('{')
+        field("targetHookId", t.targetHookId); append(',')
+        append("\"isToDefaultExecutor\":").append(t.isToDefaultExecutor).append(',')
+        field("eventName", t.eventName); append(',')
+        field("conditionLabel", t.conditionLabel); append(',')
+        field("switchExpression", t.switchExpression); append(',')
+        field("executionMode", t.executionMode.name); append(',')
+        append("\"isPauseResumeTransition\":").append(t.isPauseResumeTransition).append(',')
+        field("filePath", t.filePath); append(',')
+        append("\"lineNumber\":").append(t.lineNumber)
         append('}')
     }
 

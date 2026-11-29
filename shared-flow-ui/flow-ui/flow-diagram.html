@@ -1786,10 +1786,337 @@
       }
 
       /**
+       * Build PreExecutor(s) -> Command.doRevert() -> PostExecutor(s) subgraph for a single CommandExecutor,
+       * including Condition Diamonds (◇) and dynamic branches inside PreStepManager / PostStepManager.
+       */
+      function buildHookPipelineForCommand(cmd, prefix, isUnifiedLane, seqCounter) {
+        const nodes = [];
+        const internalEdges = [];
+        const preHooks = cmd.preHooks || [];
+        const postHooks = cmd.postHooks || [];
+
+        const cmdRevId = `${prefix}_cmd:${cmd.id}`;
+        const cmdRevPath = cmd.revertFilePath || cmd.filePath;
+        const cmdRevLine = cmd.revertLineNumber || cmd.lineNumber || 1;
+        const cmdRevNode = {
+          id: cmdRevId,
+          label: cmd.label,
+          qualifiedName: cmd.qualifiedName,
+          kind: 'COMMAND_EXECUTOR',
+          ...(isUnifiedLane ? { lane: 'REVERT', ownerCmdId: cmd.id } : {}),
+          isRollbackMode: true,
+          runtime: cmd.runtime,
+          executeFor: cmd.executeFor,
+          beanName: cmd.beanName,
+          filePath: cmdRevPath,
+          lineNumber: cmdRevLine,
+          preHooks: [],
+          postHooks: []
+        };
+
+        const buildPhaseGraph = (hooks, phase, defaultTargetId) => {
+          const isPre = phase === 'PRE';
+          const hookNodeByKey = new Map();
+          const hookItems = [];
+          hooks.forEach((h, idx) => {
+            const nid = `${prefix}_${phase.toLowerCase()}:${cmd.id}:${idx}`;
+            const itemNode = {
+              id: nid,
+              label: h.className,
+              qualifiedName: h.qualifiedName,
+              kind: isPre ? 'ROLLBACK_PRE' : 'ROLLBACK_POST',
+              ...(isUnifiedLane ? { lane: 'REVERT', ownerCmdId: cmd.id } : {}),
+              runtime: h.runtime || null,
+              executeFor: h.executeFor || `${isPre ? 'Pre' : 'Post'}-Hook (${cmd.label})`,
+              filePath: h.filePath,
+              lineNumber: h.revertLineNumber || h.lineNumber || 1
+            };
+            hookNodeByKey.set(h.id, { id: nid, node: itemNode, hook: h });
+            hookItems.push({ id: nid, node: itemNode, hook: h });
+          });
+
+          const hasExtractedTransitions = hookItems.some(hi => Array.isArray(hi.hook.transitions) && hi.hook.transitions.length > 0);
+          const orderedNodes = [];
+          const phaseEdges = [];
+          const postExits = [];
+
+          if (!hasExtractedTransitions) {
+            // Sequential fallback when hooks are stubs without extracted StepManager calls
+            hookItems.forEach((hi, i) => {
+              orderedNodes.push(hi.node);
+              const nextTarget = i + 1 < hookItems.length ? hookItems[i + 1].id : defaultTargetId;
+              if (nextTarget) {
+                phaseEdges.push({
+                  id: `${prefix}e_${++seqCounter.n}`,
+                  sourceId: hi.id,
+                  targetId: nextTarget,
+                  ownerCmdId: cmd.id,
+                  eventName: null,
+                  branchLabel: null,
+                  isConditionBranch: false,
+                  hookPhase: phase,
+                  isHookLink: true,
+                  isRevertEdge: true,
+                  isPauseResumeTransition: false,
+                  filePath: hi.node.filePath,
+                  lineNumber: hi.node.lineNumber
+                });
+              } else if (!isPre && i === hookItems.length - 1) {
+                postExits.push({
+                  exitId: hi.id,
+                  branchLabel: null,
+                  isConditionBranch: false,
+                  eventName: null,
+                  filePath: hi.node.filePath,
+                  lineNumber: hi.node.lineNumber
+                });
+              }
+            });
+            return { entryId: hookItems[0]?.id || defaultTargetId, orderedNodes, phaseEdges, postExits };
+          }
+
+          hookItems.forEach(hi => {
+            orderedNodes.push(hi.node);
+            const rawTrs = (hi.hook.transitions || []).filter(t => t.isToDefaultExecutor || hookNodeByKey.has(t.targetHookId));
+            if (rawTrs.length === 0) {
+              if (isPre) {
+                phaseEdges.push({
+                  id: `${prefix}e_${++seqCounter.n}`,
+                  sourceId: hi.id,
+                  targetId: defaultTargetId,
+                  ownerCmdId: cmd.id,
+                  eventName: null,
+                  branchLabel: null,
+                  isConditionBranch: false,
+                  hookPhase: phase,
+                  isHookLink: true,
+                  isRevertEdge: true,
+                  isPauseResumeTransition: false,
+                  filePath: hi.node.filePath,
+                  lineNumber: hi.node.lineNumber
+                });
+              } else {
+                postExits.push({
+                  exitId: hi.id,
+                  branchLabel: null,
+                  isConditionBranch: false,
+                  eventName: null,
+                  filePath: hi.node.filePath,
+                  lineNumber: hi.node.lineNumber
+                });
+              }
+              return;
+            }
+
+            const conditionalTrs = rawTrs.filter(t => Boolean(t.conditionLabel));
+            const unconditionalTrs = rawTrs.filter(t => !t.conditionLabel);
+
+            unconditionalTrs.forEach(t => {
+              if (t.isToDefaultExecutor) {
+                if (isPre) {
+                  phaseEdges.push({
+                    id: `${prefix}e_${++seqCounter.n}`,
+                    sourceId: hi.id,
+                    targetId: defaultTargetId,
+                    ownerCmdId: cmd.id,
+                    eventName: t.eventName || null,
+                    branchLabel: null,
+                    isConditionBranch: false,
+                    executionMode: t.executionMode,
+                    hookPhase: phase,
+                    isHookLink: true,
+                    isRevertEdge: true,
+                    isPauseResumeTransition: Boolean(t.isPauseResumeTransition),
+                    filePath: t.filePath || hi.node.filePath,
+                    lineNumber: t.lineNumber || hi.node.lineNumber
+                  });
+                } else {
+                  postExits.push({
+                    exitId: hi.id,
+                    branchLabel: null,
+                    isConditionBranch: false,
+                    eventName: t.eventName || null,
+                    filePath: t.filePath || hi.node.filePath,
+                    lineNumber: t.lineNumber || hi.node.lineNumber
+                  });
+                }
+              } else {
+                const dst = hookNodeByKey.get(t.targetHookId);
+                if (dst) {
+                  phaseEdges.push({
+                    id: `${prefix}e_${++seqCounter.n}`,
+                    sourceId: hi.id,
+                    targetId: dst.id,
+                    ownerCmdId: cmd.id,
+                    eventName: t.eventName || null,
+                    branchLabel: null,
+                    isConditionBranch: false,
+                    executionMode: t.executionMode,
+                    hookPhase: phase,
+                    isHookLink: true,
+                    isRevertEdge: true,
+                    isPauseResumeTransition: Boolean(t.isPauseResumeTransition),
+                    filePath: t.filePath || hi.node.filePath,
+                    lineNumber: t.lineNumber || hi.node.lineNumber
+                  });
+                }
+              }
+            });
+
+            if (conditionalTrs.length === 0) return;
+
+            const isSwitchStyle = conditionalTrs.some(t => t.conditionLabel.startsWith('case ') || t.conditionLabel === 'default');
+            const orderedCases = isSwitchStyle
+              ? [...conditionalTrs].sort((a, b) => (a.lineNumber || 0) - (b.lineNumber || 0))
+              : conditionalTrs;
+            const switchExpr = orderedCases.find(t => t.switchExpression)?.switchExpression;
+            const ifCond = orderedCases.find(t => t.conditionLabel && t.conditionLabel !== 'else')?.conditionLabel;
+
+            const dId = `${prefix}_hd:${++seqCounter.n}:${hi.id}`;
+            const dNode = {
+              id: dId,
+              label: isSwitchStyle ? (switchExpr ? `switch (${switchExpr})` : 'switch') : (ifCond || 'condition'),
+              kind: 'DECISION_DIAMOND',
+              ...(isUnifiedLane ? { lane: 'REVERT', ownerCmdId: cmd.id } : {}),
+              filePath: hi.node.filePath,
+              lineNumber: orderedCases[0].lineNumber || hi.node.lineNumber
+            };
+            orderedNodes.push(dNode);
+            phaseEdges.push({
+              id: `${prefix}e_${++seqCounter.n}`,
+              sourceId: hi.id,
+              targetId: dId,
+              ownerCmdId: cmd.id,
+              eventName: null,
+              branchLabel: null,
+              isConditionBranch: false,
+              hookPhase: phase,
+              isHookLink: true,
+              isRevertEdge: true,
+              isPauseResumeTransition: false,
+              filePath: hi.node.filePath,
+              lineNumber: orderedCases[0].lineNumber || hi.node.lineNumber
+            });
+
+            orderedCases.forEach((t, cIdx) => {
+              let bLabel;
+              if (isSwitchStyle) {
+                bLabel = `${cIdx + 1}. ${t.conditionLabel}`;
+              } else if (t.conditionLabel === 'else') {
+                bLabel = 'False';
+              } else if (orderedCases.length === 2 && t.conditionLabel === ifCond) {
+                bLabel = 'True';
+              } else {
+                bLabel = t.conditionLabel;
+              }
+
+              if (t.isToDefaultExecutor) {
+                if (isPre) {
+                  phaseEdges.push({
+                    id: `${prefix}e_${++seqCounter.n}`,
+                    sourceId: dId,
+                    targetId: defaultTargetId,
+                    ownerCmdId: cmd.id,
+                    eventName: t.eventName || null,
+                    branchLabel: bLabel,
+                    isConditionBranch: true,
+                    executionMode: t.executionMode,
+                    hookPhase: phase,
+                    isHookLink: true,
+                    isRevertEdge: true,
+                    isPauseResumeTransition: Boolean(t.isPauseResumeTransition),
+                    filePath: t.filePath || hi.node.filePath,
+                    lineNumber: t.lineNumber || hi.node.lineNumber
+                  });
+                } else {
+                  postExits.push({
+                    exitId: dId,
+                    branchLabel: bLabel,
+                    isConditionBranch: true,
+                    eventName: t.eventName || 'LIFO UNDO',
+                    filePath: t.filePath || hi.node.filePath,
+                    lineNumber: t.lineNumber || hi.node.lineNumber
+                  });
+                }
+              } else {
+                const dst = hookNodeByKey.get(t.targetHookId);
+                if (dst) {
+                  phaseEdges.push({
+                    id: `${prefix}e_${++seqCounter.n}`,
+                    sourceId: dId,
+                    targetId: dst.id,
+                    ownerCmdId: cmd.id,
+                    eventName: t.eventName || null,
+                    branchLabel: bLabel,
+                    isConditionBranch: true,
+                    executionMode: t.executionMode,
+                    hookPhase: phase,
+                    isHookLink: true,
+                    isRevertEdge: true,
+                    isPauseResumeTransition: Boolean(t.isPauseResumeTransition),
+                    filePath: t.filePath || hi.node.filePath,
+                    lineNumber: t.lineNumber || hi.node.lineNumber
+                  });
+                }
+              }
+            });
+          });
+
+          return { entryId: hookItems[0]?.id || defaultTargetId, orderedNodes, phaseEdges, postExits };
+        };
+
+        const preGraph = preHooks.length > 0
+          ? buildPhaseGraph(preHooks, 'PRE', cmdRevId)
+          : { entryId: cmdRevId, orderedNodes: [], phaseEdges: [], postExits: [] };
+
+        preGraph.orderedNodes.forEach(n => nodes.push(n));
+        preGraph.phaseEdges.forEach(e => internalEdges.push(e));
+        nodes.push(cmdRevNode);
+
+        let exitPoints;
+        if (postHooks.length > 0) {
+          const postGraph = buildPhaseGraph(postHooks, 'POST', null);
+          internalEdges.push({
+            id: `${prefix}e_${++seqCounter.n}`,
+            sourceId: cmdRevId,
+            targetId: postGraph.entryId,
+            ownerCmdId: cmd.id,
+            eventName: null,
+            branchLabel: null,
+            isConditionBranch: false,
+            hookPhase: 'POST',
+            isHookLink: true,
+            isRevertEdge: true,
+            isPauseResumeTransition: false,
+            filePath: cmdRevPath,
+            lineNumber: cmdRevLine
+          });
+          postGraph.orderedNodes.forEach(n => nodes.push(n));
+          postGraph.phaseEdges.forEach(e => internalEdges.push(e));
+          exitPoints = postGraph.postExits.length > 0
+            ? postGraph.postExits
+            : [{ exitId: postGraph.orderedNodes[postGraph.orderedNodes.length - 1]?.id || cmdRevId, branchLabel: null, isConditionBranch: false, eventName: null, filePath: cmdRevPath, lineNumber: cmdRevLine }];
+        } else {
+          exitPoints = [{ exitId: cmdRevId, branchLabel: null, isConditionBranch: false, eventName: null, filePath: cmdRevPath, lineNumber: cmdRevLine }];
+        }
+
+        return {
+          nodes,
+          internalEdges,
+          entryId: preGraph.entryId || cmdRevId,
+          exitPoints,
+          cmdRevPath,
+          cmdRevLine,
+          hookAdded: preHooks.length + postHooks.length
+        };
+      }
+
+      /**
        * Build true LIFO compensation sub-flow for Rollback mode:
        * - Drops START_ENTRY, TERMINAL_COMPLETED, and read-only QUERY_EXECUTORs from rollback path
        *   (contracting queries into skipped-query metadata on Command->Command links)
        * - Expands each CommandExecutor into PreExecutor(s) -> Command.doRevert() -> PostExecutor(s)
+       *   with full support for dynamic PreStepManager / PostStepManager condition diamonds
        * - Orders edges Left-to-Right in LIFO unwind sequence ending at REVERTED
        */
       function buildRollbackFlow(rawGraph) {
@@ -1808,88 +2135,20 @@
         const nodes = [];
         const edges = [];
         const unitMeta = new Map();
-        let rbEdgeSeq = 0;
+        const rbSeq = { n: 0 };
         let hookCount = 0;
 
         rbOrderCmds.forEach(cmd => {
-          const chainIds = [];
-          const preList = cmd.preHooks || [];
-          const postList = cmd.postHooks || [];
-
-          preList.forEach((pre, idx) => {
-            hookCount++;
-            const preId = `rb_pre:${cmd.id}:${idx}`;
-            nodes.push({
-              id: preId,
-              label: pre.className,
-              qualifiedName: pre.qualifiedName,
-              kind: 'ROLLBACK_PRE',
-              runtime: pre.runtime || null,
-              executeFor: pre.executeFor || `Pre-Hook (${cmd.label})`,
-              filePath: pre.filePath,
-              lineNumber: pre.revertLineNumber || pre.lineNumber || 1
-            });
-            chainIds.push({ id: preId, phase: 'PRE', filePath: pre.filePath, lineNumber: pre.revertLineNumber || pre.lineNumber || 1 });
-          });
-
-          const cmdRevId = `rb_cmd:${cmd.id}`;
-          const cmdRevPath = cmd.revertFilePath || cmd.filePath;
-          const cmdRevLine = cmd.revertLineNumber || cmd.lineNumber || 1;
-          nodes.push({
-            id: cmdRevId,
-            label: cmd.label,
-            qualifiedName: cmd.qualifiedName,
-            kind: 'COMMAND_EXECUTOR',
-            isRollbackMode: true,
-            runtime: cmd.runtime,
-            executeFor: cmd.executeFor,
-            beanName: cmd.beanName,
-            filePath: cmdRevPath,
-            lineNumber: cmdRevLine,
-            preHooks: [],
-            postHooks: []
-          });
-          chainIds.push({ id: cmdRevId, phase: 'CMD', filePath: cmdRevPath, lineNumber: cmdRevLine });
-
-          postList.forEach((post, idx) => {
-            hookCount++;
-            const postId = `rb_post:${cmd.id}:${idx}`;
-            nodes.push({
-              id: postId,
-              label: post.className,
-              qualifiedName: post.qualifiedName,
-              kind: 'ROLLBACK_POST',
-              runtime: post.runtime || null,
-              executeFor: post.executeFor || `Post-Hook (${cmd.label})`,
-              filePath: post.filePath,
-              lineNumber: post.revertLineNumber || post.lineNumber || 1
-            });
-            chainIds.push({ id: postId, phase: 'POST', filePath: post.filePath, lineNumber: post.revertLineNumber || post.lineNumber || 1 });
-          });
-
-          for (let i = 0; i < chainIds.length - 1; i++) {
-            const a = chainIds[i];
-            const b = chainIds[i + 1];
-            const hookPhase = a.phase === 'PRE' ? 'PRE' : 'POST';
-            edges.push({
-              id: `rbe_${++rbEdgeSeq}`,
-              sourceId: a.id,
-              targetId: b.id,
-              eventName: null,
-              branchLabel: null,
-              hookPhase,
-              isHookLink: true,
-              isPauseResumeTransition: false,
-              filePath: a.filePath,
-              lineNumber: a.lineNumber
-            });
-          }
+          const pipe = buildHookPipelineForCommand(cmd, 'rb', false, rbSeq);
+          hookCount += pipe.hookAdded;
+          pipe.nodes.forEach(n => nodes.push(n));
+          pipe.internalEdges.forEach(e => edges.push(e));
 
           unitMeta.set(cmd.id, {
-            entryId: chainIds[0].id,
-            exitId: chainIds[chainIds.length - 1].id,
-            revPath: cmdRevPath,
-            revLine: cmdRevLine
+            entryId: pipe.entryId,
+            exitPoints: pipe.exitPoints,
+            revPath: pipe.cmdRevPath,
+            revLine: pipe.cmdRevLine
           });
         });
 
@@ -1909,15 +2168,18 @@
           const fromUnit = unitMeta.get(cmd.id);
           const prevEntries = cmdPrevMap.get(cmd.id);
           if (!prevEntries || prevEntries.size === 0) {
-            edges.push({
-              id: `rbe_${++rbEdgeSeq}`,
-              sourceId: fromUnit.exitId,
-              targetId: revertedId,
-              eventName: 'ROLLBACK DONE',
-              branchLabel: null,
-              isPauseResumeTransition: false,
-              filePath: fromUnit.revPath,
-              lineNumber: fromUnit.revLine
+            fromUnit.exitPoints.forEach(ep => {
+              edges.push({
+                id: `rbe_${++rbSeq.n}`,
+                sourceId: ep.exitId,
+                targetId: revertedId,
+                eventName: ep.eventName || 'ROLLBACK DONE',
+                branchLabel: ep.branchLabel || null,
+                isConditionBranch: Boolean(ep.isConditionBranch),
+                isPauseResumeTransition: false,
+                filePath: ep.filePath || fromUnit.revPath,
+                lineNumber: ep.lineNumber || fromUnit.revLine
+              });
             });
             return;
           }
@@ -1932,17 +2194,23 @@
             } else if (skippedList.length > 1) {
               skipLabel = `skip ${skippedList.length} queries`;
             }
-            edges.push({
-              id: `rbe_${++rbEdgeSeq}`,
-              sourceId: fromUnit.exitId,
-              targetId: toUnit.entryId,
-              eventName: 'LIFO UNDO',
-              branchLabel: skipLabel,
-              isSkipLabel: Boolean(skipLabel),
-              skippedQueries: skippedList,
-              isPauseResumeTransition: false,
-              filePath: toUnit.revPath,
-              lineNumber: toUnit.revLine
+            fromUnit.exitPoints.forEach((ep, epIdx) => {
+              const epSkip = epIdx === 0 ? skipLabel : null;
+              edges.push({
+                id: `rbe_${++rbSeq.n}`,
+                sourceId: ep.exitId,
+                targetId: toUnit.entryId,
+                eventName: ep.eventName || 'LIFO UNDO',
+                branchLabel: ep.branchLabel || epSkip,
+                conditionLabel: ep.isConditionBranch ? ep.branchLabel : null,
+                isConditionBranch: Boolean(ep.isConditionBranch),
+                skipLabel: ep.isConditionBranch ? epSkip : null,
+                isSkipLabel: Boolean(epSkip),
+                skippedQueries: skippedList,
+                isPauseResumeTransition: false,
+                filePath: ep.filePath || toUnit.revPath,
+                lineNumber: ep.lineNumber || toUnit.revLine
+              });
             });
           });
         });
@@ -1957,21 +2225,387 @@
       }
 
       /**
+       * Lay out one CommandExecutor's Revert unit (Pre-Hook tree -> Command.doRevert() -> Post-Hook tree)
+       * as a wide Top-to-Bottom tree centered at local rx = 0 with zero overlapping lines or labels.
+       */
+      function layoutHookUnitTree(cmd, dualSeq) {
+        const pipe = buildHookPipelineForCommand(cmd, 'dual', true, dualSeq);
+        const nodeById = new Map(pipe.nodes.map(n => [n.id, n]));
+        const cmdRevId = `dual_cmd:${cmd.id}`;
+        const cmdIdx = pipe.nodes.findIndex(n => n.id === cmdRevId);
+        const preNodes = pipe.nodes.slice(0, cmdIdx);
+        const cmdNode = pipe.nodes[cmdIdx];
+        const postNodes = pipe.nodes.slice(cmdIdx + 1);
+        const preEdges = pipe.internalEdges.filter(e => e.hookPhase === 'PRE');
+        const postEdges = pipe.internalEdges.filter(e => e.hookPhase === 'POST' && e.sourceId !== cmdRevId);
+        const postExits = pipe.exitPoints || [];
+
+        const szMap = new Map();
+        pipe.nodes.forEach(n => szMap.set(n.id, computeNodeSize(n, true, null)));
+
+        const relPos = new Map();
+        const relEdges = [];
+        let curY = 0;
+        let minRelX = 0;
+        let maxRelX = 0;
+        const recordRel = (id, p) => {
+          relPos.set(id, p);
+          minRelX = Math.min(minRelX, p.rx);
+          maxRelX = Math.max(maxRelX, p.rx + p.w);
+        };
+
+        const hasPreBranch = preEdges.some(e => Boolean(e.branchLabel));
+        const hasPostBranch = postEdges.some(e => Boolean(e.branchLabel)) || postExits.some(ep => ep.isConditionBranch);
+
+        const layoutLinear = (items, edgesList, startY) => {
+          let y = startY;
+          items.forEach((n, i) => {
+            const sz = szMap.get(n.id);
+            let prevGap = 36;
+            if (i > 0) {
+              const prev = items[i - 1];
+              const pp = relPos.get(prev.id);
+              const matched = edgesList.find(e => e.sourceId === prev.id && e.targetId === n.id) || edgesList[i - 1];
+              prevGap = (matched && (matched.eventName || matched.branchLabel)) ? 62 : 40;
+              y = pp.ry + pp.h + prevGap;
+              recordRel(n.id, { rx: -sz.w / 2, ry: y, w: sz.w, h: sz.h, sz });
+              if (matched) {
+                relEdges.push({
+                  edge: matched,
+                  srcNode: prev,
+                  dstNode: n,
+                  pts: [[0, pp.ry + pp.h], [0, y]],
+                  labelX: 0,
+                  labelY: (pp.ry + pp.h + y) / 2
+                });
+              }
+            } else {
+              recordRel(n.id, { rx: -sz.w / 2, ry: y, w: sz.w, h: sz.h, sz });
+            }
+            y += sz.h;
+          });
+          return y + 40;
+        };
+
+        const layoutPhaseTree = (phaseNodes, phaseInternalEdges, externalExits, phase, originY, sinkTargetId, hasBranch) => {
+          if (phaseNodes.length === 0) return { bottomY: originY, customExitPt: null };
+          if (!hasBranch) {
+            const endY = layoutLinear(phaseNodes, phaseInternalEdges, originY);
+            return { bottomY: endY, customExitPt: null };
+          }
+
+          const VIRTUAL_EXIT = '__POST_EXIT__';
+          const sinkId = phase === 'PRE' ? sinkTargetId : VIRTUAL_EXIT;
+          const allEdges = [...phaseInternalEdges];
+          if (phase === 'POST') {
+            externalExits.forEach(ep => {
+              allEdges.push({
+                id: `duale_${++dualSeq.n}`,
+                sourceId: ep.exitId,
+                targetId: VIRTUAL_EXIT,
+                ownerCmdId: cmd.id,
+                eventName: ep.isConditionBranch ? (ep.eventName || null) : null,
+                branchLabel: ep.branchLabel || null,
+                isConditionBranch: Boolean(ep.isConditionBranch),
+                hookPhase: 'POST',
+                isHookLink: true,
+                isRevertEdge: true,
+                filePath: ep.filePath,
+                lineNumber: ep.lineNumber
+              });
+            });
+          }
+
+          const adj = new Map(phaseNodes.map(n => [n.id, []]));
+          const inDeg = new Map(phaseNodes.map(n => [n.id, 0]));
+          allEdges.forEach(e => {
+            if (adj.has(e.sourceId)) adj.get(e.sourceId).push(e);
+            if (inDeg.has(e.targetId)) inDeg.set(e.targetId, (inDeg.get(e.targetId) || 0) + 1);
+          });
+
+          const measure = (uId, visiting) => {
+            if (visiting.has(uId) || !nodeById.has(uId)) return { nodeId: uId, w: 120, slots: null };
+            const nextV = new Set(visiting);
+            nextV.add(uId);
+            const uNode = nodeById.get(uId);
+            const sz = szMap.get(uId);
+            const outs = adj.get(uId) || [];
+
+            if (outs.length >= 2 || (outs.length === 1 && uNode.kind === 'DECISION_DIAMOND')) {
+              const slots = outs.map(e => {
+                const pillW = e.branchLabel ? Math.min(180, Math.max(58, e.branchLabel.length * 6.5 + 18)) : 56;
+                const hitsSharedOrSink = e.targetId === sinkId || !nodeById.has(e.targetId) || (inDeg.get(e.targetId) || 0) > 1;
+                if (hitsSharedOrSink) {
+                  return { kind: 'BYPASS', edge: e, targetId: e.targetId, w: Math.max(146, pillW + 44) };
+                }
+                const sub = measure(e.targetId, nextV);
+                return { kind: 'SUB', edge: e, sub, w: Math.max(sub.w, pillW + 44) };
+              });
+              const rowW = slots.reduce((acc, s, i) => acc + s.w + (i > 0 ? 58 : 0), 0);
+              return { nodeId: uId, w: Math.max(sz.w, rowW), slots, singleChild: null };
+            }
+            if (outs.length === 1) {
+              const e = outs[0];
+              const hitsSharedOrSink = e.targetId === sinkId || !nodeById.has(e.targetId) || (inDeg.get(e.targetId) || 0) > 1;
+              if (hitsSharedOrSink) {
+                return { nodeId: uId, w: sz.w, slots: null, tailEdge: e, singleChild: null };
+              }
+              const sub = measure(e.targetId, nextV);
+              return { nodeId: uId, w: Math.max(sz.w, sub.w), slots: null, singleEdge: e, singleChild: sub };
+            }
+            return { nodeId: uId, w: sz.w, slots: null, singleChild: null };
+          };
+
+          const rootTree = measure(phaseNodes[0].id, new Set());
+          const convergenceLegs = [];
+          let maxTreeBot = originY;
+
+          const place = (tNode, cx, y) => {
+            if (!tNode || !nodeById.has(tNode.nodeId)) return;
+            const n = nodeById.get(tNode.nodeId);
+            const sz = szMap.get(n.id);
+            recordRel(n.id, { rx: cx - sz.w / 2, ry: y, w: sz.w, h: sz.h, sz });
+            const botY = y + sz.h;
+            maxTreeBot = Math.max(maxTreeBot, botY);
+
+            if (tNode.slots && tNode.slots.length > 0) {
+              const splitY = botY + 32;
+              const pillY = splitY + 36;
+              const childY = splitY + 86;
+              const rowW = tNode.slots.reduce((acc, s, i) => acc + s.w + (i > 0 ? 58 : 0), 0);
+              let cursorX = cx - rowW / 2;
+
+              tNode.slots.forEach(slot => {
+                const slotCx = cursorX + slot.w / 2;
+                cursorX += slot.w + 58;
+
+                if (slot.kind === 'SUB') {
+                  relEdges.push({
+                    edge: slot.edge,
+                    srcNode: n,
+                    dstNode: nodeById.get(slot.sub.nodeId),
+                    pts: [[cx, botY], [cx, splitY], [slotCx, splitY], [slotCx, childY]],
+                    labelX: slotCx,
+                    labelY: pillY
+                  });
+                  place(slot.sub, slotCx, childY);
+                } else {
+                  minRelX = Math.min(minRelX, slotCx - slot.w / 2);
+                  maxRelX = Math.max(maxRelX, slotCx + slot.w / 2);
+                  convergenceLegs.push({
+                    x: slotCx,
+                    srcNode: n,
+                    dstId: slot.targetId,
+                    edge: slot.edge,
+                    ptsPrefix: [[cx, botY], [cx, splitY], [slotCx, splitY]],
+                    labelX: slotCx,
+                    labelY: pillY
+                  });
+                }
+              });
+            } else if (tNode.singleChild) {
+              const hasLbl = Boolean(tNode.singleEdge && (tNode.singleEdge.eventName || tNode.singleEdge.branchLabel));
+              const nextY = botY + (hasLbl ? 62 : 38);
+              const dstN = nodeById.get(tNode.singleChild.nodeId);
+              relEdges.push({
+                edge: tNode.singleEdge,
+                srcNode: n,
+                dstNode: dstN,
+                pts: [[cx, botY], [cx, nextY]],
+                labelX: cx,
+                labelY: (botY + nextY) / 2
+              });
+              place(tNode.singleChild, cx, nextY);
+            } else if (tNode.tailEdge) {
+              convergenceLegs.push({
+                x: cx,
+                srcNode: n,
+                dstId: tNode.tailEdge.targetId,
+                edge: tNode.tailEdge,
+                ptsPrefix: [[cx, botY]],
+                labelX: cx,
+                labelY: botY + 30
+              });
+            } else {
+              convergenceLegs.push({
+                x: cx,
+                srcNode: n,
+                dstId: sinkId,
+                edge: {
+                  id: `duale_${++dualSeq.n}`,
+                  sourceId: n.id,
+                  targetId: sinkId,
+                  ownerCmdId: cmd.id,
+                  hookPhase: phase,
+                  isHookLink: true,
+                  isRevertEdge: true,
+                  filePath: n.filePath,
+                  lineNumber: n.lineNumber
+                },
+                ptsPrefix: [[cx, botY]],
+                labelX: cx,
+                labelY: botY + 30
+              });
+            }
+          };
+
+          place(rootTree, 0, originY);
+
+          const unplacedShared = phaseNodes.filter(n => !relPos.has(n.id));
+          const hasCollectorLegPill = convergenceLegs.some(l => Boolean(l.edge?.eventName || l.edge?.branchLabel));
+          const mergeY = maxTreeBot + (hasCollectorLegPill ? 64 : 36);
+          let nextPhaseStartY = mergeY + 38;
+          let sharedEntryY = nextPhaseStartY;
+
+          if (unplacedShared.length > 0) {
+            nextPhaseStartY = layoutLinear(unplacedShared, phaseInternalEdges, sharedEntryY);
+          }
+
+          if (phase === 'PRE') {
+            const preTargetNode = unplacedShared[0] || cmdNode;
+            convergenceLegs.forEach(leg => {
+              const pts = [...leg.ptsPrefix, [leg.x, mergeY], [0, mergeY], [0, sharedEntryY]];
+              relEdges.push({
+                edge: { ...leg.edge, targetId: preTargetNode.id },
+                srcNode: leg.srcNode,
+                dstNode: preTargetNode,
+                pts,
+                labelX: leg.labelX,
+                labelY: leg.labelY
+              });
+            });
+            return { bottomY: nextPhaseStartY, customExitPt: null };
+          }
+
+          const postJunctionY = mergeY + 28;
+          convergenceLegs.forEach(leg => {
+            const pts = [...leg.ptsPrefix, [leg.x, mergeY], [0, mergeY], [0, postJunctionY]];
+            relEdges.push({
+              edge: leg.edge,
+              srcNode: leg.srcNode,
+              dstNode: null,
+              pts,
+              labelX: leg.labelX,
+              labelY: leg.labelY
+            });
+          });
+          return {
+            bottomY: postJunctionY + 22,
+            customExitPt: { rx: 0, ry: postJunctionY }
+          };
+        };
+
+        // 1. Place PRE tree -> top of CMD
+        const preRes = layoutPhaseTree(preNodes, preEdges, [], 'PRE', curY, cmdRevId, hasPreBranch);
+        curY = preRes.bottomY;
+
+        // If PRE was linear (non-empty), ensure generous transition from last PRE node -> CMD.doRevert()
+        if (preNodes.length > 0 && !hasPreBranch) {
+          const lastPre = preNodes[preNodes.length - 1];
+          const lp = relPos.get(lastPre.id);
+          const preToCmdEdge = preEdges.find(e => e.sourceId === lastPre.id && e.targetId === cmdRevId) || {
+            id: `duale_${++dualSeq.n}`,
+            sourceId: lastPre.id,
+            targetId: cmdRevId,
+            ownerCmdId: cmd.id,
+            hookPhase: 'PRE',
+            isHookLink: true,
+            isRevertEdge: true,
+            filePath: lastPre.filePath,
+            lineNumber: lastPre.lineNumber
+          };
+          const preToCmdGap = (preToCmdEdge.eventName || preToCmdEdge.branchLabel) ? 60 : 40;
+          curY = lp.ry + lp.h + preToCmdGap;
+          relEdges.push({
+            edge: preToCmdEdge,
+            srcNode: lastPre,
+            dstNode: cmdNode,
+            pts: [[0, lp.ry + lp.h], [0, curY]],
+            labelX: 0,
+            labelY: (lp.ry + lp.h + curY) / 2
+          });
+        }
+
+        // 2. Place CMD.doRevert() centered at rx = 0
+        const cmdSz = szMap.get(cmdRevId);
+        recordRel(cmdRevId, { rx: -cmdSz.w / 2, ry: curY, w: cmdSz.w, h: cmdSz.h, sz: cmdSz });
+        const cmdBotY = curY + cmdSz.h;
+        curY = cmdBotY + 34;
+
+        // 3. Place POST tree below CMD
+        let customPostExit = null;
+        if (postNodes.length > 0) {
+          const firstPost = postNodes[0];
+          const cmdToPostEdge = pipe.internalEdges.find(e => e.sourceId === cmdRevId && e.targetId === firstPost.id) || {
+            id: `duale_${++dualSeq.n}`,
+            sourceId: cmdRevId,
+            targetId: firstPost.id,
+            ownerCmdId: cmd.id,
+            hookPhase: 'POST',
+            isHookLink: true,
+            isRevertEdge: true,
+            filePath: cmdNode.filePath,
+            lineNumber: cmdNode.lineNumber
+          };
+          relEdges.push({
+            edge: cmdToPostEdge,
+            srcNode: cmdNode,
+            dstNode: firstPost,
+            pts: [[0, cmdBotY], [0, curY]],
+            labelX: 0,
+            labelY: (cmdBotY + curY) / 2
+          });
+          const postRes = layoutPhaseTree(postNodes, postEdges, postExits, 'POST', curY, null, hasPostBranch);
+          curY = postRes.bottomY;
+          customPostExit = postRes.customExitPt;
+        }
+
+        const totalH = Math.max(cmdBotY, curY - (customPostExit ? 0 : 40));
+        const symmetricHalfW = Math.max(Math.abs(minRelX), Math.abs(maxRelX));
+        const totalW = Math.max(cmdSz.w, Math.ceil(symmetricHalfW * 2));
+
+        return {
+          pipe,
+          relPos,
+          relEdges,
+          minRelX: -symmetricHalfW,
+          maxRelX: symmetricHalfW,
+          totalW,
+          totalH,
+          entryId: pipe.entryId,
+          exitId: pipe.exitPoints[0]?.exitId || cmdRevId,
+          customPostExit
+        };
+      }
+
+      /**
        * Build paired Dual-Lane Saga Design Pattern scene:
        * - Upper Band: Forward Execution (Left -> Right)
        * - Swimlane Divider
-       * - Lower Band: Column-aligned Pre -> Command.doRevert() -> Post stacks
+       * - Lower Band: Column-aligned wide Top-to-Bottom Pre -> Command.doRevert() -> Post trees
        *               with Right-to-Left LIFO undo lines skipping QueryExecutors
        *               + interactive failure simulation highlighting
        */
       function buildDualLaneSagaScene(rawGraph) {
+        const dualSeq = { n: 0 };
+        const precomputedTrees = new Map();
+        const minColWidthByNodeId = new Map();
+
+        (rawGraph?.nodes || []).forEach(n => {
+          if (n.kind === 'COMMAND_EXECUTOR') {
+            const tree = layoutHookUnitTree(n, dualSeq);
+            precomputedTrees.set(n.id, tree);
+            minColWidthByNodeId.set(n.id, tree.totalW + 24);
+          }
+        });
+
         const topRawNodes = (rawGraph?.nodes || []).map(n => ({
           ...n,
           preHooks: [],
           postHooks: []
         }));
         const fwdExpanded = expandWithConditionDiamonds({ ...rawGraph, nodes: topRawNodes }, false);
-        const fwdLayout = layoutLeftToRight(fwdExpanded.nodes, fwdExpanded.edges, false);
+        const fwdLayout = layoutLeftToRight(fwdExpanded.nodes, fwdExpanded.edges, false, minColWidthByNodeId);
         const fwdNodeById = new Map(fwdExpanded.nodes.map(n => [n.id, n]));
         const fwdRoutedRes = routeAllEdges(
           fwdExpanded.edges,
@@ -2035,8 +2669,8 @@
           };
         }
 
-        const dividerY = forwardBottomY + 24;
-        const lowerBandTopY = dividerY + 52;
+        const dividerY = forwardBottomY + 38;
+        const lowerBandTopY = dividerY + 68;
         laneDecorations.push({ type: 'DIVIDER', y: dividerY });
         laneDecorations.push({
           type: 'LANE_HEADER',
@@ -2058,7 +2692,6 @@
         const unitMeta = new Map();
         const lowerPositions = [];
         const unitCmdEdges = [];
-        let dualEdgeSeq = 0;
         let hookCount = 0;
         let maxLowerY = lowerBandTopY + 60;
 
@@ -2069,75 +2702,23 @@
           cmdList.forEach(cmd => {
             const fp = positions.get(cmd.id);
             const colCenterX = fp.x + fp.w / 2;
-            const stackItems = [];
+            const tree = precomputedTrees.get(cmd.id) || layoutHookUnitTree(cmd, dualSeq);
+            const pipe = tree.pipe;
+            hookCount += pipe.hookAdded;
 
-            (cmd.preHooks || []).forEach((pre, idx) => {
-              hookCount++;
-              stackItems.push({
-                id: `dual_pre:${cmd.id}:${idx}`,
-                label: pre.className,
-                qualifiedName: pre.qualifiedName,
-                kind: 'ROLLBACK_PRE',
-                lane: 'REVERT',
-                ownerCmdId: cmd.id,
-                runtime: pre.runtime || null,
-                executeFor: pre.executeFor || `Pre-Hook (${cmd.label})`,
-                filePath: pre.filePath,
-                lineNumber: pre.revertLineNumber || pre.lineNumber || 1
-              });
-            });
-
-            const cmdRevId = `dual_cmd:${cmd.id}`;
-            const cmdRevPath = cmd.revertFilePath || cmd.filePath;
-            const cmdRevLine = cmd.revertLineNumber || cmd.lineNumber || 1;
-            stackItems.push({
-              id: cmdRevId,
-              label: cmd.label,
-              qualifiedName: cmd.qualifiedName,
-              kind: 'COMMAND_EXECUTOR',
-              lane: 'REVERT',
-              ownerCmdId: cmd.id,
-              isRollbackMode: true,
-              runtime: cmd.runtime,
-              executeFor: cmd.executeFor,
-              beanName: cmd.beanName,
-              filePath: cmdRevPath,
-              lineNumber: cmdRevLine,
-              preHooks: [],
-              postHooks: []
-            });
-
-            (cmd.postHooks || []).forEach((post, idx) => {
-              hookCount++;
-              stackItems.push({
-                id: `dual_post:${cmd.id}:${idx}`,
-                label: post.className,
-                qualifiedName: post.qualifiedName,
-                kind: 'ROLLBACK_POST',
-                lane: 'REVERT',
-                ownerCmdId: cmd.id,
-                runtime: post.runtime || null,
-                executeFor: post.executeFor || `Post-Hook (${cmd.label})`,
-                filePath: post.filePath,
-                lineNumber: post.revertLineNumber || post.lineNumber || 1
-              });
-            });
-
-            const stackGap = 24;
             const placedStack = [];
-            stackItems.forEach((subNode, idx) => {
-              const sz = computeNodeSize(subNode, true, null);
-              const nx = Math.max(24, colCenterX - sz.w / 2);
-              const ny = cursorY;
+            pipe.nodes.forEach((subNode, idx) => {
+              const rp = tree.relPos.get(subNode.id);
+              if (!rp) return;
               const pObj = {
-                x: nx,
-                y: ny,
-                w: sz.w,
-                h: sz.h,
-                baseH: sz.baseH,
-                sub: sz.sub,
-                title: sz.title,
-                badge: sz.badge,
+                x: colCenterX + rp.rx,
+                y: cursorY + rp.ry,
+                w: rp.w,
+                h: rp.h,
+                baseH: rp.sz.baseH,
+                sub: rp.sz.sub,
+                title: rp.sz.title,
+                badge: rp.sz.badge,
                 layer: layerIdx,
                 rowIndex: idx
               };
@@ -2145,56 +2726,51 @@
               lowerPositions.push({ id: subNode.id, node: subNode, pos: pObj });
               allNodes.push(subNode);
               placedStack.push({ node: subNode, pos: pObj });
-              maxSceneX = Math.max(maxSceneX, nx + sz.w + 48);
-              maxLowerY = Math.max(maxLowerY, ny + sz.h);
-              cursorY += sz.h + stackGap;
+              maxSceneX = Math.max(maxSceneX, pObj.x + pObj.w + 48);
+              maxLowerY = Math.max(maxLowerY, pObj.y + pObj.h);
             });
 
-            // Connect vertical PRE -> CMD.doRevert() -> POST intra-unit arrows
-            for (let i = 0; i < placedStack.length - 1; i++) {
-              const up = placedStack[i];
-              const dn = placedStack[i + 1];
-              const cx = colCenterX;
-              const y1 = up.pos.y + up.pos.h;
-              const y2 = dn.pos.y;
-              const hookPhase = up.node.kind === 'ROLLBACK_PRE' ? 'PRE' : 'POST';
-              const pts = [[cx, y1], [cx, y2]];
+            // Stamp pre-routed Top-to-Bottom Tree edges cleanly into unit coordinates
+            tree.relEdges.forEach(re => {
+              const pts = re.pts.map(pt => [colCenterX + pt[0], cursorY + pt[1]]);
+              const lx = colCenterX + re.labelX;
+              const ly = cursorY + re.labelY;
+              maxLowerY = Math.max(maxLowerY, ly + 22);
               unitCmdEdges.push({
-                edge: {
-                  id: `duale_${++dualEdgeSeq}`,
-                  sourceId: up.node.id,
-                  targetId: dn.node.id,
-                  ownerCmdId: cmd.id,
-                  hookPhase,
-                  isHookLink: true,
-                  isRevertEdge: true,
-                  filePath: up.node.filePath,
-                  lineNumber: up.node.lineNumber
-                },
-                srcNode: up.node,
-                dstNode: dn.node,
+                edge: re.edge,
+                srcNode: re.srcNode,
+                dstNode: re.dstNode,
                 lane: 'REVERT',
                 pts,
-                d: `M ${Math.round(cx * 10) / 10} ${Math.round(y1 * 10) / 10} L ${Math.round(cx * 10) / 10} ${Math.round(y2 * 10) / 10}`,
-                labelX: cx,
-                labelY: (y1 + y2) / 2
+                d: pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(pt[0] * 10) / 10} ${Math.round(pt[1] * 10) / 10}`).join(' '),
+                labelX: lx,
+                labelY: ly
               });
-            }
+            });
+
+            const entryPos = positions.get(pipe.entryId) || placedStack[0].pos;
+            const customExitPt = tree.customPostExit
+              ? { x: colCenterX + tree.customPostExit.rx, y: cursorY + tree.customPostExit.ry }
+              : null;
+            const firstExitPos = positions.get(pipe.exitPoints[0]?.exitId) || placedStack[placedStack.length - 1].pos;
 
             unitMeta.set(cmd.id, {
               cmd,
               fwdPos: fp,
               colCenterX,
+              treeMinX: colCenterX + tree.minRelX,
+              treeMaxX: colCenterX + tree.maxRelX,
               stackIds: placedStack.map(s => s.node.id),
-              entryId: placedStack[0].node.id,
-              entryPos: placedStack[0].pos,
-              exitId: placedStack[placedStack.length - 1].node.id,
-              exitPos: placedStack[placedStack.length - 1].pos,
-              revPath: cmdRevPath,
-              revLine: cmdRevLine
+              entryId: pipe.entryId,
+              entryPos,
+              exitId: pipe.exitPoints[0]?.exitId || placedStack[placedStack.length - 1].node.id,
+              exitPos: firstExitPos,
+              customExitPt,
+              revPath: pipe.cmdRevPath,
+              revLine: pipe.cmdRevLine
             });
 
-            cursorY += 20; // gap before any second command row in same column
+            cursorY += tree.totalH + 42;
           });
         });
 
@@ -2305,7 +2881,7 @@
           };
         }
 
-        // Build Right-to-Left LIFO undo transitions across Lower Band (skipping Query corridors)
+        // Build Right-to-Left LIFO undo transitions across Lower Band (one clean arrow per Command -> Predecessor pair)
         const lifoRawEdges = [];
         rb.cmdNodes.forEach(cmd => {
           const fromUnit = unitMeta.get(cmd.id);
@@ -2313,18 +2889,20 @@
           const prevEntries = rb.cmdPrevMap.get(cmd.id);
           if (!prevEntries || prevEntries.size === 0) {
             const rootSkip = rb.rootSkippedMap.get(cmd.id);
-            const rootSkippedNames = rootSkip?.skipped || [];
-            const rootSkippedIds = rootSkip?.skippedIds || [];
             lifoRawEdges.push({
-              id: `duale_${++dualEdgeSeq}`,
+              id: `duale_${++dualSeq.n}`,
               fromCmdId: cmd.id,
               toCmdId: revTermNode.id,
               sourceId: fromUnit.exitId,
               targetId: revTermNode.id,
+              customStartPt: fromUnit.customExitPt,
+              fromTreeMinX: fromUnit.treeMinX,
+              toTreeMaxX: revTermPos.x + revTermPos.w,
               eventName: 'ROLLBACK DONE',
               branchLabel: null,
-              skippedQueries: rootSkippedNames,
-              skippedQueryIds: rootSkippedIds,
+              isConditionBranch: false,
+              skippedQueries: rootSkip?.skipped || [],
+              skippedQueryIds: rootSkip?.skippedIds || [],
               filePath: fromUnit.revPath,
               lineNumber: fromUnit.revLine
             });
@@ -2333,18 +2911,20 @@
           prevEntries.forEach((info, prevCmdId) => {
             const toUnit = unitMeta.get(prevCmdId);
             if (!toUnit) return;
-            const skippedList = info.skipped || [];
-            const skippedIds = info.skippedIds || [];
             lifoRawEdges.push({
-              id: `duale_${++dualEdgeSeq}`,
+              id: `duale_${++dualSeq.n}`,
               fromCmdId: cmd.id,
               toCmdId: prevCmdId,
               sourceId: fromUnit.exitId,
               targetId: toUnit.entryId,
+              customStartPt: fromUnit.customExitPt,
+              fromTreeMinX: fromUnit.treeMinX,
+              toTreeMaxX: toUnit.treeMaxX,
               eventName: 'LIFO UNDO',
               branchLabel: null,
-              skippedQueries: skippedList,
-              skippedQueryIds: skippedIds,
+              isConditionBranch: false,
+              skippedQueries: info.skipped || [],
+              skippedQueryIds: info.skippedIds || [],
               filePath: toUnit.revPath,
               lineNumber: toUnit.revLine
             });
@@ -2360,9 +2940,10 @@
         lifoRawEdges.forEach((edge, idx) => {
           const srcPos = positions.get(edge.sourceId);
           const dstPos = positions.get(edge.targetId);
+          const srcY = edge.customStartPt ? edge.customStartPt.y : (srcPos.y + srcPos.h / 2);
           const inter = lowerPositions.filter(lp => lp.pos.layer > dstPos.layer && lp.pos.layer < srcPos.layer);
-          const bandMinY = Math.min(srcPos.y + srcPos.h / 2, dstPos.y + dstPos.h / 2) - 18;
-          const bandMaxY = Math.max(srcPos.y + srcPos.h / 2, dstPos.y + dstPos.h / 2) + 18;
+          const bandMinY = Math.min(srcY, dstPos.y + dstPos.h / 2) - 18;
+          const bandMaxY = Math.max(srcY, dstPos.y + dstPos.h / 2) + 18;
           const blocking = inter.filter(lp => !(lp.pos.y + lp.pos.h < bandMinY || lp.pos.y > bandMaxY));
           if (blocking.length > 0) {
             const allMaxY = Math.max(...inter.map(lp => lp.pos.y + lp.pos.h), maxLowerY);
@@ -2377,9 +2958,11 @@
 
           const bypassY = lowerBypassYMap.get(idx);
           const srcApproachY = bypassY != null ? bypassY : (dstPos.y + dstPos.h / 2);
-          const dstApproachY = bypassY != null ? bypassY : (srcPos.y + srcPos.h / 2);
-          if (!lowerExitLeftBuckets.has(edge.sourceId)) lowerExitLeftBuckets.set(edge.sourceId, []);
-          lowerExitLeftBuckets.get(edge.sourceId).push({ idx, sortY: srcApproachY });
+          const dstApproachY = bypassY != null ? bypassY : srcY;
+          if (!edge.customStartPt) {
+            if (!lowerExitLeftBuckets.has(edge.sourceId)) lowerExitLeftBuckets.set(edge.sourceId, []);
+            lowerExitLeftBuckets.get(edge.sourceId).push({ idx, sortY: srcApproachY });
+          }
           if (!lowerEntryRightBuckets.has(edge.targetId)) lowerEntryRightBuckets.set(edge.targetId, []);
           lowerEntryRightBuckets.get(edge.targetId).push({ idx, sortY: dstApproachY });
         });
@@ -2423,7 +3006,7 @@
         lifoRawEdges.forEach((edge, idx) => {
           const srcPos = positions.get(edge.sourceId);
           const dstPos = positions.get(edge.targetId);
-          const sp = lowerExitPts.get(idx) || { x: srcPos.x, y: srcPos.y + srcPos.h / 2 };
+          const sp = edge.customStartPt || lowerExitPts.get(idx) || { x: srcPos.x, y: srcPos.y + srcPos.h / 2 };
           const ep = lowerEntryPts.get(idx) || { x: dstPos.x + dstPos.w, y: dstPos.y + dstPos.h / 2 };
           const bypassY = lowerBypassYMap.get(idx);
 
@@ -2448,14 +3031,17 @@
             lx = (sp.x + ep.x) / 2;
             ly = sp.y;
           } else {
-            // Pick a step X that keeps every skipped QueryExecutor center X on a clean horizontal segment
-            let midX = (sp.x + ep.x) / 2;
+            // Keep vertical step midX inside clean inter-column corridor (outside any branched hook tree)
+            const gapLeft = (edge.toTreeMaxX != null) ? (edge.toTreeMaxX + 20) : (ep.x + 22);
+            const gapRight = (edge.fromTreeMinX != null) ? (edge.fromTreeMinX - 20) : (sp.x - 22);
+            let midX = gapLeft < gapRight ? (gapLeft + gapRight) / 2 : (sp.x + ep.x) / 2;
             if (skippedTargets.length > 0 && sp.x - ep.x > 64) {
               const blockedMid = qx => Math.abs(midX - qx) < 72;
               if (skippedTargets.some(t => blockedMid(t.qx))) {
-                const leftCand = Math.max(ep.x + 26, Math.min(...skippedTargets.map(t => t.qx)) - 76);
-                const rightCand = Math.min(sp.x - 26, Math.max(...skippedTargets.map(t => t.qx)) + 76);
-                const candidates = [ep.x + 28, sp.x - 28, leftCand, rightCand].filter(cx => cx >= ep.x + 22 && cx <= sp.x - 22);
+                const minAllowed = Math.max(ep.x + 24, gapLeft);
+                const maxAllowed = Math.min(sp.x - 24, gapRight);
+                const candidates = [minAllowed, maxAllowed, Math.min(...skippedTargets.map(t => t.qx)) - 76, Math.max(...skippedTargets.map(t => t.qx)) + 76]
+                  .filter(cx => cx >= ep.x + 22 && cx <= sp.x - 22);
                 const cleanCand = candidates.find(cx => skippedTargets.every(t => Math.abs(cx - t.qx) >= 68));
                 if (cleanCand != null) midX = cleanCand;
               }
@@ -2867,7 +3453,7 @@
        * Left-to-Right (LR) Layered Graph Layout:
        * Dynamic compact node widths, crossing-minimized row order, and congestion-aware column gaps.
        */
-      function layoutLeftToRight(nodes, edges, isRollback) {
+      function layoutLeftToRight(nodes, edges, isRollback, minWidthByNodeId) {
         const nodeMap = new Map(nodes.map(n => [n.id, n]));
         const outEdgeObjs = new Map(nodes.map(n => [n.id, []]));
         const inEdges = new Map(nodes.map(n => [n.id, []]));
@@ -3033,10 +3619,10 @@
               }
             }
           });
-          colGapMap.set(l, Math.max(114, Math.min(280, Math.max(maxDirectPillW + 34, 82 + crossingEdges * 26))));
+          colGapMap.set(l, Math.max(152, Math.min(340, Math.max(maxDirectPillW + 58, 114 + crossingEdges * 32))));
         });
 
-        const rowGap = 48;
+        const rowGap = 68;
         const positions = new Map();
         const layerRanges = new Map();
 
@@ -3045,7 +3631,7 @@
 
         sortedLayerKeys.forEach(l => {
           const list = layers.get(l);
-          const colW = Math.max(...list.map(n => sizes.get(n.id).w));
+          const colW = Math.max(...list.map(n => Math.max(sizes.get(n.id).w, minWidthByNodeId?.get(n.id) || 0)));
 
           // Target Y from parent positions so straight branches align horizontally
           let cursorY = 32;
@@ -4020,13 +4606,41 @@
                   'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
                 }, skipText));
               });
-            } else if (edge.branchLabel) {
-              const skipText = edge.branchLabel.length > 28 ? edge.branchLabel.slice(0, 25) + '...' : edge.branchLabel;
+            }
+            const condTextRaw = edge.conditionLabel || (edge.isConditionBranch ? edge.branchLabel : null);
+            const skipTextRaw = edge.skipLabel || (!edge.isConditionBranch ? edge.branchLabel : null);
+            if (condTextRaw) {
+              const bTxt = condTextRaw.length > 26 ? condTextRaw.slice(0, 23) + '...' : condTextRaw;
+              const bw = Math.min(180, Math.max(46, bTxt.length * 6.5 + 14));
+              edgeGroup.appendChild(svgEl('rect', {
+                class: 'edge-pill cond-branch-pill',
+                x: labelX - bw / 2,
+                y: labelY - 19,
+                width: bw,
+                height: 18,
+                rx: 6,
+                fill: c.condBg,
+                stroke: c.condBorder,
+                'stroke-width': 1
+              }));
+              edgeGroup.appendChild(svgEl('text', {
+                x: labelX,
+                y: labelY - 6,
+                'text-anchor': 'middle',
+                fill: c.condText,
+                'font-size': 10,
+                'font-weight': 700,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, bTxt));
+              yOffset = 12;
+            }
+            if (skipTextRaw && !(Array.isArray(edge.skipAnchors) && edge.skipAnchors.length > 0)) {
+              const skipText = skipTextRaw.length > 28 ? skipTextRaw.slice(0, 25) + '...' : skipTextRaw;
               const sw = Math.min(200, Math.max(60, skipText.length * 6.2 + 14));
               edgeGroup.appendChild(svgEl('rect', {
                 class: 'edge-pill skip-query-pill',
                 x: labelX - sw / 2,
-                y: labelY - 19,
+                y: labelY - 19 + (condTextRaw ? 21 : 0),
                 width: sw,
                 height: 18,
                 rx: 6,
@@ -4036,14 +4650,14 @@
               }));
               edgeGroup.appendChild(svgEl('text', {
                 x: labelX,
-                y: labelY - 6,
+                y: labelY - 6 + (condTextRaw ? 21 : 0),
                 'text-anchor': 'middle',
                 fill: c.qry,
                 'font-size': 9.5,
                 'font-weight': 700,
                 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
               }, skipText));
-              yOffset = 12;
+              yOffset = condTextRaw ? 32 : 12;
             }
             if (edge.eventName) {
               const rw = Math.max(76, edge.eventName.length * 6.0 + 14);

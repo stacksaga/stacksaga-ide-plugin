@@ -332,7 +332,7 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
     private fun isStepManagerTransition(call: PsiMethodCallExpression): Boolean {
         val resolvedClass = call.resolveMethod()?.containingClass?.qualifiedName
         if (resolvedClass != null) {
-            return resolvedClass.startsWith("org.stacksaga.api.step.")
+            return StackSagaConstants.isStepManagerApiClass(resolvedClass)
         }
         // Fallback if stubbed/incomplete resolution: check chain contains .success(...)
         var q = call.methodExpression.qualifierExpression
@@ -444,13 +444,28 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
         val doRevert = commandClass.findMethodsByName("doRevert", false).firstOrNull() ?: return emptyList()
         val ann = AnnotationUtil.findAnnotation(doRevert, startAnnFqn) ?: return emptyList()
         val attr = ann.findAttributeValue("value") as? PsiClassObjectAccessExpression ?: return emptyList()
-        var currentClass = PsiUtil.resolveClassInClassTypeOnly(attr.operand.type) ?: return emptyList()
+        val startHookClass = PsiUtil.resolveClassInClassTypeOnly(attr.operand.type) ?: return emptyList()
 
-        val result = mutableListOf<HookChainItem>()
-        val visited = hashSetOf<String>()
-        while (true) {
-            val qName = currentClass.qualifiedName ?: currentClass.name ?: break
-            if (!visited.add(qName)) break
+        val hookNextMethods = if (category == ExecutorCategory.PRE) {
+            setOf(nextMethodName, "toNextPreExecutor", "toNextBeforeExecutor", "resumeToNextExecutor")
+        } else {
+            setOf(nextMethodName, "toNextPostExecutor", "toNextAfterExecutor", "resumeToNextExecutor")
+        }
+        val defaultExitMethods = setOf("toNextDefaultExecutor", "resumeToNextDefaultExecutor", "complete", "resumeToComplete")
+        val allHookTerminals = hookNextMethods + defaultExitMethods
+
+        val items = linkedMapOf<String, HookChainItem>()
+        val queue = ArrayDeque<PsiClass>()
+        val queued = hashSetOf<String>()
+        val startQName = startHookClass.qualifiedName ?: startHookClass.name ?: return emptyList()
+        queued.add(startQName)
+        queue.add(startHookClass)
+
+        while (queue.isNotEmpty()) {
+            val currentClass = queue.removeFirst()
+            val qName = currentClass.qualifiedName ?: currentClass.name ?: continue
+            val hookId = "${category.name}:$qName"
+            if (items.containsKey(hookId)) continue
 
             val execAnn = AnnotationUtil.findAnnotation(currentClass, StackSagaConstants.SAGA_EXECUTOR_ANN)
             val executeFor = execAnn?.let { AnnotationUtil.getStringAttributeValue(it, "executeFor") }
@@ -458,8 +473,64 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
             val (path, line) = locationOf(currentClass)
             val hookRevertMethod = currentClass.findMethodsByName("doRevert", false).firstOrNull()
             val revertLine = hookRevertMethod?.let { locationOf(it).second }
-            result += HookChainItem(
-                id = "${category.name}:$qName",
+
+            val transitions = mutableListOf<HookTransition>()
+            val hookBody = hookRevertMethod?.body
+            if (hookBody != null) {
+                val calls = PsiTreeUtil.findChildrenOfType(hookBody, PsiMethodCallExpression::class.java)
+                    .filter { it.methodExpression.referenceName in allHookTerminals }
+                    .sortedBy { it.textOffset }
+
+                for (call in calls) {
+                    if (!isStepManagerTransition(call)) continue
+                    val methodName = call.methodExpression.referenceName ?: continue
+                    val chainDetails = inspectStepManagerChain(call)
+                    val condition = extractEnclosingCondition(call, hookRevertMethod)
+                    val (callPath, callLine) = locationOf(call)
+                    val isResume = methodName == "resumeToNextExecutor" ||
+                        methodName == "resumeToNextDefaultExecutor" ||
+                        methodName == "resumeToComplete"
+
+                    if (methodName in defaultExitMethods) {
+                        transitions += HookTransition(
+                            targetHookId = null,
+                            isToDefaultExecutor = true,
+                            eventName = chainDetails.eventName,
+                            conditionLabel = condition.label,
+                            switchExpression = condition.switchExpression,
+                            executionMode = chainDetails.mode,
+                            isPauseResumeTransition = isResume,
+                            filePath = callPath ?: path,
+                            lineNumber = callLine
+                        )
+                    } else if (methodName in hookNextMethods) {
+                        val nextClass = StackSagaPsiHelper.resolveClassLiteralArgument(call)
+                        if (nextClass != null) {
+                            val nextQName = nextClass.qualifiedName ?: nextClass.name
+                            if (nextQName != null) {
+                                val targetHookId = "${category.name}:$nextQName"
+                                transitions += HookTransition(
+                                    targetHookId = targetHookId,
+                                    isToDefaultExecutor = false,
+                                    eventName = chainDetails.eventName,
+                                    conditionLabel = condition.label,
+                                    switchExpression = condition.switchExpression,
+                                    executionMode = chainDetails.mode,
+                                    isPauseResumeTransition = isResume,
+                                    filePath = callPath ?: path,
+                                    lineNumber = callLine
+                                )
+                                if (queued.add(nextQName)) {
+                                    queue.add(nextClass)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            items[hookId] = HookChainItem(
+                id = hookId,
                 className = currentClass.name ?: qName,
                 qualifiedName = qName,
                 category = category,
@@ -467,15 +538,11 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                 executeFor = executeFor,
                 filePath = path,
                 lineNumber = line,
-                revertLineNumber = revertLine
+                revertLineNumber = revertLine,
+                transitions = transitions
             )
-
-            val hookRevert = hookRevertMethod?.body ?: break
-            val nextCall = PsiTreeUtil.findChildrenOfType(hookRevert, PsiMethodCallExpression::class.java)
-                .firstOrNull { it.methodExpression.referenceName == nextMethodName } ?: break
-            currentClass = StackSagaPsiHelper.resolveClassLiteralArgument(nextCall) ?: break
         }
-        return result
+        return items.values.toList()
     }
 
     private fun hasCompensateThisStepEnabled(execClass: PsiClass): Boolean {

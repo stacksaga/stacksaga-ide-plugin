@@ -489,6 +489,168 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
         )
     }
 
+    fun testExtractsPreAndPostHookConditionalBranching() {
+        val domainClass = myFixture.addClass(
+            """
+            package com.example.hookbranch;
+            import org.stacksaga.api.DomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntityVersion;
+
+            @SagaDomainEntity(
+                name = "HookBranchDomain",
+                version = @SagaDomainEntityVersion(major = 1, minor = 0, patch = 0)
+            )
+            public class HookBranchDomain extends DomainEntity {
+                public boolean needsExtraAuth() { return true; }
+                public String auditLevel() { return "FULL"; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.hookbranch;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.annotation.StartPreExecutor;
+            import org.stacksaga.annotation.StartPostExecutor;
+            import org.stacksaga.api.ProcessStepManager;
+            import org.stacksaga.api.RevertStepManager;
+            import org.stacksaga.api.executor.CommandExecutor;
+
+            @SagaExecutor(executeFor = "pay-service", value = "branchPayCmd")
+            public class BranchPayCommandExecutor implements CommandExecutor<HookBranchDomain> {
+                public ProcessStepManager<HookBranchDomain> doProcess(HookBranchDomain de, ProcessStepManager<HookBranchDomain> stepManager) {
+                    return stepManager.success("PAID").asSync().noPause().complete();
+                }
+
+                @StartPreExecutor(FirstPreHook.class)
+                @StartPostExecutor(FirstPostHook.class)
+                public RevertStepManager doRevert(Object ctx, RevertStepManager stepManager) {
+                    return stepManager.success("PAY_REVERTED").asSync().noPause().resumeToNextDefaultExecutor();
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.hookbranch;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.PreStepManager;
+            import org.stacksaga.api.executor.PreExecutor;
+
+            @SagaExecutor(executeFor = "auth-service", value = "firstPreHook")
+            public class FirstPreHook implements PreExecutor<HookBranchDomain, BranchPayCommandExecutor> {
+                public PreStepManager<HookBranchDomain, BranchPayCommandExecutor> doRevert(HookBranchDomain de, PreStepManager<HookBranchDomain, BranchPayCommandExecutor> stepManager) {
+                    if (de.needsExtraAuth()) {
+                        return stepManager.success("NEED_EXTRA_AUTH").asSync().noPause().toNextPreExecutor(SecondPreHook.class);
+                    } else {
+                        return stepManager.success("SKIP_EXTRA_AUTH").asSync().noPause().toNextDefaultExecutor();
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.hookbranch;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.PreStepManager;
+            import org.stacksaga.api.executor.PreExecutor;
+
+            @SagaExecutor(executeFor = "auth-service", value = "secondPreHook")
+            public class SecondPreHook implements PreExecutor<HookBranchDomain, BranchPayCommandExecutor> {
+                public PreStepManager<HookBranchDomain, BranchPayCommandExecutor> doRevert(HookBranchDomain de, PreStepManager<HookBranchDomain, BranchPayCommandExecutor> stepManager) {
+                    return stepManager.success("EXTRA_AUTH_DONE").asSync().noPause().toNextDefaultExecutor();
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.hookbranch;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.PostStepManager;
+            import org.stacksaga.api.executor.PostExecutor;
+
+            @SagaExecutor(executeFor = "audit-service", value = "firstPostHook")
+            public class FirstPostHook implements PostExecutor<HookBranchDomain, BranchPayCommandExecutor> {
+                public PostStepManager<HookBranchDomain, BranchPayCommandExecutor> doRevert(HookBranchDomain de, PostStepManager<HookBranchDomain, BranchPayCommandExecutor> stepManager) {
+                    switch (de.auditLevel()) {
+                        case "FULL" -> {
+                            return stepManager.success("FULL_AUDIT").asSync().noPause().toNextPostExecutor(SecondPostHook.class);
+                        }
+                        default -> {
+                            return stepManager.success("MIN_AUDIT").asSync().noPause().toNextDefaultExecutor();
+                        }
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.hookbranch;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.PostStepManager;
+            import org.stacksaga.api.executor.PostExecutor;
+
+            @SagaExecutor(executeFor = "audit-service", value = "secondPostHook")
+            public class SecondPostHook implements PostExecutor<HookBranchDomain, BranchPayCommandExecutor> {
+                public PostStepManager<HookBranchDomain, BranchPayCommandExecutor> doRevert(HookBranchDomain de, PostStepManager<HookBranchDomain, BranchPayCommandExecutor> stepManager) {
+                    return stepManager.success("AUDIT_DONE").asSync().noPause().toNextDefaultExecutor();
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.hookbranch;
+            import org.stacksaga.core.SagaTemplate;
+
+            public class HookBranchController {
+                private SagaTemplate<HookBranchDomain> sagaTemplate;
+                public void start() {
+                    sagaTemplate.init(() -> new HookBranchDomain()).configure(c -> c).startWith(BranchPayCommandExecutor.class).fireAndForget().execute();
+                }
+            }
+            """.trimIndent()
+        )
+
+        val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+        assertTrue("Expected no blocking validation errors, got ${graph.validationIssues}", graph.validationIssues.none { it.severity == ValidationSeverity.ERROR })
+
+        val cmdNode = graph.nodes.first { it.label == "BranchPayCommandExecutor" }
+        assertEquals(listOf("FirstPreHook", "SecondPreHook"), cmdNode.preHooks.map { it.className })
+        assertEquals(listOf("FirstPostHook", "SecondPostHook"), cmdNode.postHooks.map { it.className })
+
+        val firstPre = cmdNode.preHooks.first { it.className == "FirstPreHook" }
+        assertEquals(2, firstPre.transitions.size)
+        assertEquals("de.needsExtraAuth()", firstPre.transitions[0].conditionLabel)
+        assertEquals("PRE:com.example.hookbranch.SecondPreHook", firstPre.transitions[0].targetHookId)
+        assertFalse(firstPre.transitions[0].isToDefaultExecutor)
+        assertEquals("else", firstPre.transitions[1].conditionLabel)
+        assertNull(firstPre.transitions[1].targetHookId)
+        assertTrue(firstPre.transitions[1].isToDefaultExecutor)
+
+        val firstPost = cmdNode.postHooks.first { it.className == "FirstPostHook" }
+        assertEquals(2, firstPost.transitions.size)
+        assertEquals("case \"FULL\"", firstPost.transitions[0].conditionLabel)
+        assertEquals("de.auditLevel()", firstPost.transitions[0].switchExpression)
+        assertEquals("POST:com.example.hookbranch.SecondPostHook", firstPost.transitions[0].targetHookId)
+        assertEquals("default", firstPost.transitions[1].conditionLabel)
+        assertTrue(firstPost.transitions[1].isToDefaultExecutor)
+
+        val json = StackSagaFlowJson.toJson(graph)
+        assertTrue(json.contains("\"isToDefaultExecutor\":true"))
+        assertTrue(json.contains("\"targetHookId\":\"PRE:com.example.hookbranch.SecondPreHook\""))
+    }
+
     private fun addStackSagaApiStubs() {
         myFixture.addClass("package org.stacksaga.api; public abstract class DomainEntity {}")
         myFixture.addClass("package org.stacksaga.annotation; public @interface SagaDomainEntityVersion { int major(); int minor(); int patch(); }")
@@ -538,6 +700,20 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
                 interface RoutingStage<DE extends DomainEntity, E> {
                     PreStepManager<DE, E> toNextPreExecutor(Class<?> next);
                     PreStepManager<DE, E> toNextDefaultExecutor();
+                }
+            }
+            """.trimIndent()
+        )
+        myFixture.addClass(
+            """
+            package org.stacksaga.api;
+            public interface PostStepManager<DE extends DomainEntity, E> {
+                ExecutionModeStage<DE, E> success(String event);
+                interface ExecutionModeStage<DE extends DomainEntity, E> { LifecycleStage<DE, E> asSync(); }
+                interface LifecycleStage<DE extends DomainEntity, E> { RoutingStage<DE, E> noPause(); }
+                interface RoutingStage<DE extends DomainEntity, E> {
+                    PostStepManager<DE, E> toNextPostExecutor(Class<?> next);
+                    PostStepManager<DE, E> toNextDefaultExecutor();
                 }
             }
             """.trimIndent()
