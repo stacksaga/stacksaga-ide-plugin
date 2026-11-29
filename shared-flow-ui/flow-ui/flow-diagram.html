@@ -445,6 +445,72 @@
       stroke-width: 3 !important;
       filter: drop-shadow(0 0 14px var(--hover-glow)) brightness(1.12);
     }
+    .node-card.sim-dim,
+    .edge-hit.sim-dim {
+      opacity: 0.22 !important;
+      transition: opacity 0.16s ease;
+    }
+    .node-card.sim-failed .card-bg {
+      stroke: var(--err) !important;
+      stroke-width: 2.8 !important;
+      filter: drop-shadow(0 0 12px var(--err-border)) brightness(1.06);
+    }
+    .node-card.sim-active-revert .card-bg {
+      stroke-width: 2.5 !important;
+      filter: drop-shadow(0 0 10px var(--cond-glow)) brightness(1.08);
+    }
+    .edge-hit.sim-active-revert .edge-line {
+      stroke-width: 2.6 !important;
+      filter: drop-shadow(0 0 6px var(--cond-glow));
+    }
+    .fail-trigger-chip,
+    .fail-trigger-chip * {
+      cursor: pointer !important;
+    }
+    .fail-trigger-chip {
+      pointer-events: all;
+    }
+    .fail-trigger-chip .fail-bg {
+      transition: stroke 0.12s ease, fill 0.12s ease, filter 0.12s ease;
+    }
+    .fail-trigger-chip:hover .fail-bg {
+      stroke: var(--err);
+      fill: var(--err-bg);
+      filter: drop-shadow(0 0 6px var(--err-border));
+    }
+    .fail-trigger-chip.active .fail-bg {
+      stroke: var(--err);
+      stroke-width: 1.6;
+      fill: var(--err-bg);
+    }
+    .fail-sim-status {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+      font-size: 11.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--muted);
+    }
+    .fail-sim-status.visible {
+      display: inline-flex;
+    }
+    .fail-sim-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .fail-sim-pill.active {
+      border-color: var(--err-border);
+      background: var(--err-bg);
+      color: var(--err);
+      font-weight: 700;
+    }
     .hook-chip {
       cursor: default;
     }
@@ -712,8 +778,9 @@
 
       <div class="controls">
         <div class="seg" role="group" aria-label="Flow Mode">
-          <button id="btnForward" class="btn active" title="Show forward execution flow with condition diamonds">Forward Flow</button>
-          <button id="btnRollback" class="btn" title="Show LIFO reverse compensation flow and Query pruning">LIFO Rollback</button>
+          <button id="btnUnified" class="btn active" title="Show paired Forward (top) and Compensating Rollback (bottom) Saga diagram">Unified Saga</button>
+          <button id="btnForward" class="btn" title="Show forward execution flow with condition diamonds">Forward Only</button>
+          <button id="btnRollback" class="btn" title="Show isolated LIFO reverse compensation flow and Query pruning">Revert Only</button>
         </div>
 
         <div class="seg" role="group" aria-label="Diagram Theme">
@@ -765,6 +832,11 @@
         </div>
         <div id="executorDropdown" class="executor-dropdown" role="listbox" aria-label="Executors"></div>
       </div>
+
+      <div id="failSimStatus" class="fail-sim-status">
+        <span id="failSimPill" class="fail-sim-pill">Click ⚡ on any Command card to simulate failure &amp; trace revert</span>
+        <button id="btnResetFailSim" type="button" class="btn" style="display:none" title="Exit failure simulation">Reset Simulation</button>
+      </div>
     </div>
 
     <div id="viewport" class="viewport">
@@ -777,11 +849,18 @@
             <marker id="arrowCond" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--cond-border)" />
             </marker>
+            <marker id="arrowPre" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--pre)" />
+            </marker>
             <marker id="arrowRevert" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--post)" />
             </marker>
+            <marker id="arrowFail" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--err)" />
+            </marker>
           </defs>
           <g id="panZoomGroup">
+            <g id="lanesLayer"></g>
             <g id="edgesLayer"></g>
             <g id="nodesLayer"></g>
           </g>
@@ -834,7 +913,8 @@
     (function() {
       const state = {
         graph: null,
-        mode: 'forward', // 'forward' | 'rollback'
+        mode: 'unified', // 'unified' | 'forward' | 'rollback'
+        simulatedFailId: null,
         zoom: 1,
         panX: 40,
         panY: 36,
@@ -848,8 +928,12 @@
       const diagramStage = document.getElementById('diagramStage');
       const viewport = document.getElementById('viewport');
       const panZoomGroup = document.getElementById('panZoomGroup');
+      const lanesLayer = document.getElementById('lanesLayer');
       const edgesLayer = document.getElementById('edgesLayer');
       const nodesLayer = document.getElementById('nodesLayer');
+      const failSimStatus = document.getElementById('failSimStatus');
+      const failSimPill = document.getElementById('failSimPill');
+      const btnResetFailSim = document.getElementById('btnResetFailSim');
       const emptyState = document.getElementById('emptyState');
       const validationErrorView = document.getElementById('validationErrorView');
       const validationErrorTitle = document.getElementById('validationErrorTitle');
@@ -969,6 +1053,25 @@
             fill: 'none', stroke: color, 'stroke-width': 1.3,
             'stroke-linecap': 'round', 'stroke-linejoin': 'round'
           }));
+        } else if (kind === 'ROLLBACK_PRE' || kind === 'ROLLBACK_POST') {
+          iconG.appendChild(svgEl('rect', {
+            x: 1.5, y: 1.5, width: 13, height: 13, rx: 3,
+            fill: color, 'fill-opacity': 0.16,
+            stroke: color, 'stroke-width': 1.2
+          }));
+          if (kind === 'ROLLBACK_PRE') {
+            iconG.appendChild(svgEl('path', {
+              d: 'M10.5 11.5V6.5H5.2M5.2 6.5L7.3 4.4M5.2 6.5L7.3 8.6',
+              fill: 'none', stroke: color, 'stroke-width': 1.35,
+              'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+            }));
+          } else {
+            iconG.appendChild(svgEl('path', {
+              d: 'M5.5 4.5V9.5H10.8M10.8 9.5L8.7 7.4M10.8 9.5L8.7 11.6',
+              fill: 'none', stroke: color, 'stroke-width': 1.35,
+              'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+            }));
+          }
         } else {
           iconG.appendChild(svgEl('rect', {
             x: 1.5, y: 1.5, width: 13, height: 13, rx: 3,
@@ -1023,7 +1126,10 @@
           condBg: g('--cond-bg'),
           condBorder: g('--cond-border'),
           condText: g('--cond-text'),
-          edge: g('--edge')
+          edge: g('--edge'),
+          err: g('--err'),
+          errBg: g('--err-bg'),
+          errBorder: g('--err-border')
         };
       }
 
@@ -1177,7 +1283,9 @@
         const q = String(query || '').trim().toLowerCase();
         filteredExecutors = allExecutors.filter(n => {
           if (!q) return true;
-          const kindTag = n.kind === 'COMMAND_EXECUTOR' ? 'cmd command' : 'qry query';
+          const kindTag = n.kind === 'COMMAND_EXECUTOR' ? 'cmd command' :
+                          n.kind === 'QUERY_EXECUTOR' ? 'qry query' :
+                          n.kind === 'ROLLBACK_PRE' ? 'pre hook revert' : 'post hook revert';
           return String(n.label || '').toLowerCase().includes(q) || kindTag.includes(q);
         });
 
@@ -1198,12 +1306,15 @@
           btn.setAttribute('role', 'option');
           btn.setAttribute('aria-selected', n.id === selectedExecutorId ? 'true' : 'false');
 
-          const isCmd = n.kind === 'COMMAND_EXECUTOR';
           const tag = document.createElement('span');
           tag.className = 'executor-option-tag';
-          tag.style.color = isCmd ? 'var(--cmd)' : 'var(--qry)';
-          tag.style.borderColor = isCmd ? 'var(--cmd)' : 'var(--qry)';
-          tag.textContent = isCmd ? 'CMD' : 'QRY';
+          const tagInfo = n.kind === 'COMMAND_EXECUTOR' ? { label: 'CMD', color: 'var(--cmd)' } :
+                          n.kind === 'QUERY_EXECUTOR' ? { label: 'QRY', color: 'var(--qry)' } :
+                          n.kind === 'ROLLBACK_PRE' ? { label: 'PRE', color: 'var(--pre)' } :
+                          { label: 'POST', color: 'var(--post)' };
+          tag.style.color = tagInfo.color;
+          tag.style.borderColor = tagInfo.color;
+          tag.textContent = tagInfo.label;
 
           const name = document.createElement('span');
           name.className = 'executor-option-name';
@@ -1238,7 +1349,7 @@
       function populateExecutorSelect(nodes, positions) {
         closeExecutorDropdown();
         allExecutors = (nodes || [])
-          .filter(n => n.kind === 'COMMAND_EXECUTOR' || n.kind === 'QUERY_EXECUTOR')
+          .filter(n => n.kind === 'COMMAND_EXECUTOR' || n.kind === 'QUERY_EXECUTOR' || n.kind === 'ROLLBACK_PRE' || n.kind === 'ROLLBACK_POST')
           .sort((a, b) => {
             const pa = positions && positions.get(a.id);
             const pb = positions && positions.get(b.id);
@@ -1408,20 +1519,32 @@
         if (ev.key === 'Escape') closeExecutorDropdown();
       });
 
-      document.getElementById('btnForward').addEventListener('click', () => {
-        state.mode = 'forward';
-        document.getElementById('btnForward').classList.add('active');
-        document.getElementById('btnRollback').classList.remove('active');
+      function syncModeButtons() {
+        const u = document.getElementById('btnUnified');
+        const f = document.getElementById('btnForward');
+        const r = document.getElementById('btnRollback');
+        if (u) u.classList.toggle('active', state.mode === 'unified');
+        if (f) f.classList.toggle('active', state.mode === 'forward');
+        if (r) r.classList.toggle('active', state.mode === 'rollback');
+      }
+
+      function setMode(nextMode) {
+        state.mode = nextMode;
+        if (nextMode !== 'unified') state.simulatedFailId = null;
+        syncModeButtons();
         renderGraph();
         fitToViewport();
-      });
-      document.getElementById('btnRollback').addEventListener('click', () => {
-        state.mode = 'rollback';
-        document.getElementById('btnRollback').classList.add('active');
-        document.getElementById('btnForward').classList.remove('active');
-        renderGraph();
-        fitToViewport();
-      });
+      }
+
+      document.getElementById('btnUnified').addEventListener('click', () => setMode('unified'));
+      document.getElementById('btnForward').addEventListener('click', () => setMode('forward'));
+      document.getElementById('btnRollback').addEventListener('click', () => setMode('rollback'));
+      if (btnResetFailSim) {
+        btnResetFailSim.addEventListener('click', () => {
+          state.simulatedFailId = null;
+          renderGraph();
+        });
+      }
 
       function applyTheme(isLight) {
         const light = Boolean(isLight);
@@ -1474,15 +1597,1044 @@
       }
 
       /**
+       * Extract cycle-free Command-to-Command dependency model (with QueryExecutors contracted)
+       * used by both isolated Revert Only view and Unified Dual-Lane Saga view.
+       */
+      function extractCommandRollbackModel(rawGraph) {
+        const rawNodes = rawGraph?.nodes || [];
+        const rawEdges = rawGraph?.edges || [];
+        const nodeById = new Map(rawNodes.map(n => [n.id, n]));
+        const cmdNodes = rawNodes.filter(n => n.kind === 'COMMAND_EXECUTOR');
+        const skippedAllQueries = rawNodes.filter(n => n.kind === 'QUERY_EXECUTOR');
+
+        const outEdgeObjs = new Map(rawNodes.map(n => [n.id, []]));
+        const inDegRaw = new Map(rawNodes.map(n => [n.id, 0]));
+        rawEdges.forEach((e, idx) => {
+          if (nodeById.has(e.sourceId) && nodeById.has(e.targetId)) {
+            outEdgeObjs.get(e.sourceId).push({ e, idx });
+            inDegRaw.set(e.targetId, (inDegRaw.get(e.targetId) || 0) + 1);
+          }
+        });
+
+        const roots = [
+          ...rawNodes.filter(n => n.kind === 'START_ENTRY'),
+          ...rawNodes.filter(n => n.kind !== 'START_ENTRY' && (inDegRaw.get(n.id) || 0) === 0)
+        ];
+        const dfsColor = new Map(rawNodes.map(n => [n.id, 0]));
+        const backEdgeIdxSet = new Set();
+        const classifyDfs = (startId) => {
+          if (dfsColor.get(startId) !== 0) return;
+          const stack = [{ id: startId, iterIdx: 0 }];
+          dfsColor.set(startId, 1);
+          while (stack.length > 0) {
+            const top = stack[stack.length - 1];
+            const outs = outEdgeObjs.get(top.id) || [];
+            if (top.iterIdx >= outs.length) {
+              dfsColor.set(top.id, 2);
+              stack.pop();
+              continue;
+            }
+            const { e, idx } = outs[top.iterIdx++];
+            const nxt = e.targetId;
+            const c = dfsColor.get(nxt) || 0;
+            if (c === 1) {
+              backEdgeIdxSet.add(idx);
+            } else if (c === 0) {
+              dfsColor.set(nxt, 1);
+              stack.push({ id: nxt, iterIdx: 0 });
+            }
+          }
+        };
+        roots.forEach(r => classifyDfs(r.id));
+        rawNodes.forEach(n => classifyDfs(n.id));
+
+        const fwdOut = new Map(rawNodes.map(n => [n.id, []]));
+        rawEdges.forEach((e, idx) => {
+          if (backEdgeIdxSet.has(idx)) return;
+          if (nodeById.has(e.sourceId) && nodeById.has(e.targetId)) {
+            fwdOut.get(e.sourceId).push(e);
+          }
+        });
+
+        const cmdNextMap = new Map(cmdNodes.map(n => [n.id, new Map()]));
+        const cmdPrevMap = new Map(cmdNodes.map(n => [n.id, new Map()]));
+        const rootSkippedMap = new Map();
+
+        const appendUniqueSkipped = (targetNames, targetIds, qNames, qIds) => {
+          qNames.forEach((qName, i) => {
+            const qId = qIds[i];
+            if (!targetIds.includes(qId)) {
+              targetIds.push(qId);
+              targetNames.push(qName);
+            }
+          });
+        };
+
+        // Also record QueryExecutors bypassed between START/root nodes and initial CommandExecutors
+        const graphRoots = [
+          ...rawNodes.filter(n => n.kind === 'START_ENTRY'),
+          ...rawNodes.filter(n => n.kind !== 'START_ENTRY' && (inDegRaw.get(n.id) || 0) === 0)
+        ];
+        graphRoots.forEach(rootNode => {
+          const walkStack = [{ nodeId: rootNode.id, skipped: [], skippedIds: [], seenNodes: new Set([rootNode.id]) }];
+          while (walkStack.length > 0) {
+            const cur = walkStack.pop();
+            (fwdOut.get(cur.nodeId) || []).forEach(e => {
+              const targetNode = nodeById.get(e.targetId);
+              if (!targetNode || cur.seenNodes.has(targetNode.id)) return;
+              if (targetNode.kind === 'COMMAND_EXECUTOR') {
+                const existing = rootSkippedMap.get(targetNode.id) || { skipped: [], skippedIds: [] };
+                appendUniqueSkipped(existing.skipped, existing.skippedIds, cur.skipped, cur.skippedIds);
+                rootSkippedMap.set(targetNode.id, existing);
+              } else if (targetNode.kind !== 'TERMINAL_COMPLETED') {
+                const nextSeen = new Set(cur.seenNodes);
+                nextSeen.add(targetNode.id);
+                const nextSkipped = targetNode.kind === 'QUERY_EXECUTOR' ? [...cur.skipped, targetNode.label] : cur.skipped;
+                const nextSkippedIds = targetNode.kind === 'QUERY_EXECUTOR' ? [...cur.skippedIds, targetNode.id] : cur.skippedIds;
+                walkStack.push({
+                  nodeId: targetNode.id,
+                  skipped: nextSkipped,
+                  skippedIds: nextSkippedIds,
+                  seenNodes: nextSeen
+                });
+              }
+            });
+          }
+        });
+
+        cmdNodes.forEach(startCmd => {
+          const walkStack = [];
+          (fwdOut.get(startCmd.id) || []).forEach(e => {
+            walkStack.push({ nodeId: e.targetId, skipped: [], skippedIds: [], firstEdge: e, seenNodes: new Set([startCmd.id]) });
+          });
+
+          while (walkStack.length > 0) {
+            const cur = walkStack.pop();
+            const targetNode = nodeById.get(cur.nodeId);
+            if (!targetNode) continue;
+
+            if (targetNode.kind === 'COMMAND_EXECUTOR') {
+              if (targetNode.id === startCmd.id) continue;
+              const nextBucket = cmdNextMap.get(startCmd.id);
+              const existing = nextBucket.get(targetNode.id);
+              if (existing) {
+                appendUniqueSkipped(existing.skipped, existing.skippedIds, cur.skipped, cur.skippedIds);
+              } else {
+                nextBucket.set(targetNode.id, {
+                  targetId: targetNode.id,
+                  skipped: [...cur.skipped],
+                  skippedIds: [...cur.skippedIds],
+                  edge: cur.firstEdge
+                });
+              }
+            } else if (targetNode.kind !== 'TERMINAL_COMPLETED') {
+              if (cur.seenNodes.has(targetNode.id)) continue;
+              const nextSeen = new Set(cur.seenNodes);
+              nextSeen.add(targetNode.id);
+              const nextSkipped = targetNode.kind === 'QUERY_EXECUTOR' ? [...cur.skipped, targetNode.label] : cur.skipped;
+              const nextSkippedIds = targetNode.kind === 'QUERY_EXECUTOR' ? [...cur.skippedIds, targetNode.id] : cur.skippedIds;
+              (fwdOut.get(targetNode.id) || []).forEach(qe => {
+                walkStack.push({
+                  nodeId: qe.targetId,
+                  skipped: nextSkipped,
+                  skippedIds: nextSkippedIds,
+                  firstEdge: cur.firstEdge,
+                  seenNodes: nextSeen
+                });
+              });
+            }
+          }
+        });
+
+        cmdNextMap.forEach((targets, srcCmdId) => {
+          targets.forEach((info, dstCmdId) => {
+            cmdPrevMap.get(dstCmdId).set(srcCmdId, {
+              targetId: srcCmdId,
+              skipped: info.skipped,
+              skippedIds: info.skippedIds,
+              edge: info.edge
+            });
+          });
+        });
+
+        const rbOrderCmds = [];
+        const seenOrder = new Set();
+        const rbQueue = cmdNodes.filter(c => cmdNextMap.get(c.id).size === 0);
+        const enqueueSeed = rbQueue.length > 0 ? rbQueue : [...cmdNodes].reverse();
+        const bfsQ = [...enqueueSeed];
+        while (bfsQ.length > 0) {
+          const cur = bfsQ.shift();
+          if (seenOrder.has(cur.id)) continue;
+          seenOrder.add(cur.id);
+          rbOrderCmds.push(cur);
+          cmdPrevMap.get(cur.id).forEach((_, prevId) => {
+            const pNode = nodeById.get(prevId);
+            if (pNode && !seenOrder.has(prevId)) bfsQ.push(pNode);
+          });
+        }
+        cmdNodes.forEach(c => {
+          if (!seenOrder.has(c.id)) rbOrderCmds.push(c);
+        });
+
+        return {
+          nodeById,
+          cmdNodes,
+          skippedAllQueries,
+          backEdgeIdxSet,
+          fwdOut,
+          cmdNextMap,
+          cmdPrevMap,
+          rootSkippedMap,
+          rbOrderCmds
+        };
+      }
+
+      /**
+       * Build true LIFO compensation sub-flow for Rollback mode:
+       * - Drops START_ENTRY, TERMINAL_COMPLETED, and read-only QUERY_EXECUTORs from rollback path
+       *   (contracting queries into skipped-query metadata on Command->Command links)
+       * - Expands each CommandExecutor into PreExecutor(s) -> Command.doRevert() -> PostExecutor(s)
+       * - Orders edges Left-to-Right in LIFO unwind sequence ending at REVERTED
+       */
+      function buildRollbackFlow(rawGraph) {
+        const rb = extractCommandRollbackModel(rawGraph);
+        if (rb.cmdNodes.length === 0) {
+          return {
+            nodes: [],
+            edges: [],
+            skippedQueryCount: rb.skippedAllQueries.length,
+            hookCount: 0,
+            rollbackEmptyReason: 'NO_COMMANDS'
+          };
+        }
+
+        const { cmdNodes, skippedAllQueries, cmdPrevMap, rbOrderCmds } = rb;
+        const nodes = [];
+        const edges = [];
+        const unitMeta = new Map();
+        let rbEdgeSeq = 0;
+        let hookCount = 0;
+
+        rbOrderCmds.forEach(cmd => {
+          const chainIds = [];
+          const preList = cmd.preHooks || [];
+          const postList = cmd.postHooks || [];
+
+          preList.forEach((pre, idx) => {
+            hookCount++;
+            const preId = `rb_pre:${cmd.id}:${idx}`;
+            nodes.push({
+              id: preId,
+              label: pre.className,
+              qualifiedName: pre.qualifiedName,
+              kind: 'ROLLBACK_PRE',
+              runtime: pre.runtime || null,
+              executeFor: pre.executeFor || `Pre-Hook (${cmd.label})`,
+              filePath: pre.filePath,
+              lineNumber: pre.revertLineNumber || pre.lineNumber || 1
+            });
+            chainIds.push({ id: preId, phase: 'PRE', filePath: pre.filePath, lineNumber: pre.revertLineNumber || pre.lineNumber || 1 });
+          });
+
+          const cmdRevId = `rb_cmd:${cmd.id}`;
+          const cmdRevPath = cmd.revertFilePath || cmd.filePath;
+          const cmdRevLine = cmd.revertLineNumber || cmd.lineNumber || 1;
+          nodes.push({
+            id: cmdRevId,
+            label: cmd.label,
+            qualifiedName: cmd.qualifiedName,
+            kind: 'COMMAND_EXECUTOR',
+            isRollbackMode: true,
+            runtime: cmd.runtime,
+            executeFor: cmd.executeFor,
+            beanName: cmd.beanName,
+            filePath: cmdRevPath,
+            lineNumber: cmdRevLine,
+            preHooks: [],
+            postHooks: []
+          });
+          chainIds.push({ id: cmdRevId, phase: 'CMD', filePath: cmdRevPath, lineNumber: cmdRevLine });
+
+          postList.forEach((post, idx) => {
+            hookCount++;
+            const postId = `rb_post:${cmd.id}:${idx}`;
+            nodes.push({
+              id: postId,
+              label: post.className,
+              qualifiedName: post.qualifiedName,
+              kind: 'ROLLBACK_POST',
+              runtime: post.runtime || null,
+              executeFor: post.executeFor || `Post-Hook (${cmd.label})`,
+              filePath: post.filePath,
+              lineNumber: post.revertLineNumber || post.lineNumber || 1
+            });
+            chainIds.push({ id: postId, phase: 'POST', filePath: post.filePath, lineNumber: post.revertLineNumber || post.lineNumber || 1 });
+          });
+
+          for (let i = 0; i < chainIds.length - 1; i++) {
+            const a = chainIds[i];
+            const b = chainIds[i + 1];
+            const hookPhase = a.phase === 'PRE' ? 'PRE' : 'POST';
+            edges.push({
+              id: `rbe_${++rbEdgeSeq}`,
+              sourceId: a.id,
+              targetId: b.id,
+              eventName: null,
+              branchLabel: null,
+              hookPhase,
+              isHookLink: true,
+              isPauseResumeTransition: false,
+              filePath: a.filePath,
+              lineNumber: a.lineNumber
+            });
+          }
+
+          unitMeta.set(cmd.id, {
+            entryId: chainIds[0].id,
+            exitId: chainIds[chainIds.length - 1].id,
+            revPath: cmdRevPath,
+            revLine: cmdRevLine
+          });
+        });
+
+        const revertedId = 'terminal:REVERTED';
+        nodes.push({
+          id: revertedId,
+          label: 'REVERTED',
+          qualifiedName: null,
+          kind: 'TERMINAL_COMPLETED',
+          isRevertedTerminal: true,
+          executeFor: 'LIFO Rollback Terminal State',
+          filePath: null,
+          lineNumber: 1
+        });
+
+        rbOrderCmds.forEach(cmd => {
+          const fromUnit = unitMeta.get(cmd.id);
+          const prevEntries = cmdPrevMap.get(cmd.id);
+          if (!prevEntries || prevEntries.size === 0) {
+            edges.push({
+              id: `rbe_${++rbEdgeSeq}`,
+              sourceId: fromUnit.exitId,
+              targetId: revertedId,
+              eventName: 'ROLLBACK DONE',
+              branchLabel: null,
+              isPauseResumeTransition: true,
+              filePath: fromUnit.revPath,
+              lineNumber: fromUnit.revLine
+            });
+            return;
+          }
+
+          prevEntries.forEach((info, prevCmdId) => {
+            const toUnit = unitMeta.get(prevCmdId);
+            if (!toUnit) return;
+            const skippedList = info.skipped || [];
+            let skipLabel = null;
+            if (skippedList.length === 1) {
+              skipLabel = `skip: ${skippedList[0]}`;
+            } else if (skippedList.length > 1) {
+              skipLabel = `skip ${skippedList.length} queries`;
+            }
+            edges.push({
+              id: `rbe_${++rbEdgeSeq}`,
+              sourceId: fromUnit.exitId,
+              targetId: toUnit.entryId,
+              eventName: 'LIFO UNDO',
+              branchLabel: skipLabel,
+              isSkipLabel: Boolean(skipLabel),
+              skippedQueries: skippedList,
+              isPauseResumeTransition: true,
+              filePath: toUnit.revPath,
+              lineNumber: toUnit.revLine
+            });
+          });
+        });
+
+        return {
+          nodes,
+          edges,
+          cmdCount: cmdNodes.length,
+          skippedQueryCount: skippedAllQueries.length,
+          hookCount
+        };
+      }
+
+      /**
+       * Build paired Dual-Lane Saga Design Pattern scene:
+       * - Upper Band: Forward Execution (Left -> Right)
+       * - Swimlane Divider
+       * - Lower Band: Column-aligned Pre -> Command.doRevert() -> Post stacks
+       *               with Right-to-Left LIFO undo lines skipping QueryExecutors
+       *               + interactive failure simulation highlighting
+       */
+      function buildDualLaneSagaScene(rawGraph) {
+        const topRawNodes = (rawGraph?.nodes || []).map(n => ({
+          ...n,
+          preHooks: [],
+          postHooks: []
+        }));
+        const fwdExpanded = expandWithConditionDiamonds({ ...rawGraph, nodes: topRawNodes }, false);
+        const fwdLayout = layoutLeftToRight(fwdExpanded.nodes, fwdExpanded.edges, false);
+        const fwdNodeById = new Map(fwdExpanded.nodes.map(n => [n.id, n]));
+        const fwdRoutedRes = routeAllEdges(
+          fwdExpanded.edges,
+          fwdLayout.positions,
+          fwdNodeById,
+          fwdLayout.layerRanges,
+          false
+        );
+
+        const rb = extractCommandRollbackModel(rawGraph);
+        const allNodes = [];
+        const positions = new Map();
+        const combinedRouted = [];
+        const laneDecorations = [];
+
+        // Record upper band nodes/positions (ensure room at very top for lane header pill)
+        const forwardHeaderShift = 22;
+        fwdExpanded.nodes.forEach(n => {
+          const p = fwdLayout.positions.get(n.id);
+          if (!p) return;
+          const np = { ...p, y: p.y + forwardHeaderShift };
+          positions.set(n.id, np);
+          allNodes.push({ ...n, lane: 'FORWARD' });
+        });
+
+        fwdRoutedRes.routed.forEach(r => {
+          const shiftedPts = r.pts.map(pt => [pt[0], pt[1] + forwardHeaderShift]);
+          combinedRouted.push({
+            ...r,
+            lane: 'FORWARD',
+            pts: shiftedPts,
+            labelX: r.labelX,
+            labelY: r.labelY + forwardHeaderShift,
+            d: shiftedPts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(pt[0] * 10) / 10} ${Math.round(pt[1] * 10) / 10}`).join(' ')
+          });
+        });
+
+        const forwardBottomY = Math.max(fwdLayout.bounds.height, fwdRoutedRes.finalHeight) + forwardHeaderShift;
+        let maxSceneX = fwdLayout.bounds.width;
+        let maxSceneY = forwardBottomY;
+
+        laneDecorations.push({
+          type: 'LANE_HEADER',
+          x: 24,
+          y: 18,
+          text: '▶ FORWARD EXECUTION (Left → Right)',
+          kind: 'FORWARD'
+        });
+
+        if (rb.cmdNodes.length === 0) {
+          return {
+            nodes: allNodes,
+            positions,
+            routed: combinedRouted,
+            laneDecorations,
+            bounds: { width: maxSceneX, height: maxSceneY },
+            cmdCount: 0,
+            skippedQueryCount: rb.skippedAllQueries.length,
+            hookCount: 0,
+            simState: null
+          };
+        }
+
+        const dividerY = forwardBottomY + 24;
+        const lowerBandTopY = dividerY + 52;
+        laneDecorations.push({ type: 'DIVIDER', y: dividerY });
+        laneDecorations.push({
+          type: 'LANE_HEADER',
+          x: 24,
+          y: dividerY + 24,
+          text: '◀ COMPENSATING ROLLBACK LANE (LIFO Right ← Left)',
+          kind: 'REVERT'
+        });
+
+        // Group Forward Commands by their Forward column layer so Lower Revert Units align directly underneath
+        const cmdsByLayer = new Map();
+        rb.cmdNodes.forEach(cmd => {
+          const fp = positions.get(cmd.id);
+          if (!fp) return;
+          if (!cmdsByLayer.has(fp.layer)) cmdsByLayer.set(fp.layer, []);
+          cmdsByLayer.get(fp.layer).push(cmd);
+        });
+
+        const unitMeta = new Map();
+        const lowerPositions = [];
+        const unitCmdEdges = [];
+        let dualEdgeSeq = 0;
+        let hookCount = 0;
+        let maxLowerY = lowerBandTopY + 60;
+
+        cmdsByLayer.forEach((cmdList, layerIdx) => {
+          cmdList.sort((a, b) => (positions.get(a.id)?.y || 0) - (positions.get(b.id)?.y || 0));
+          let cursorY = lowerBandTopY;
+
+          cmdList.forEach(cmd => {
+            const fp = positions.get(cmd.id);
+            const colCenterX = fp.x + fp.w / 2;
+            const stackItems = [];
+
+            (cmd.preHooks || []).forEach((pre, idx) => {
+              hookCount++;
+              stackItems.push({
+                id: `dual_pre:${cmd.id}:${idx}`,
+                label: pre.className,
+                qualifiedName: pre.qualifiedName,
+                kind: 'ROLLBACK_PRE',
+                lane: 'REVERT',
+                ownerCmdId: cmd.id,
+                runtime: pre.runtime || null,
+                executeFor: pre.executeFor || `Pre-Hook (${cmd.label})`,
+                filePath: pre.filePath,
+                lineNumber: pre.revertLineNumber || pre.lineNumber || 1
+              });
+            });
+
+            const cmdRevId = `dual_cmd:${cmd.id}`;
+            const cmdRevPath = cmd.revertFilePath || cmd.filePath;
+            const cmdRevLine = cmd.revertLineNumber || cmd.lineNumber || 1;
+            stackItems.push({
+              id: cmdRevId,
+              label: cmd.label,
+              qualifiedName: cmd.qualifiedName,
+              kind: 'COMMAND_EXECUTOR',
+              lane: 'REVERT',
+              ownerCmdId: cmd.id,
+              isRollbackMode: true,
+              runtime: cmd.runtime,
+              executeFor: cmd.executeFor,
+              beanName: cmd.beanName,
+              filePath: cmdRevPath,
+              lineNumber: cmdRevLine,
+              preHooks: [],
+              postHooks: []
+            });
+
+            (cmd.postHooks || []).forEach((post, idx) => {
+              hookCount++;
+              stackItems.push({
+                id: `dual_post:${cmd.id}:${idx}`,
+                label: post.className,
+                qualifiedName: post.qualifiedName,
+                kind: 'ROLLBACK_POST',
+                lane: 'REVERT',
+                ownerCmdId: cmd.id,
+                runtime: post.runtime || null,
+                executeFor: post.executeFor || `Post-Hook (${cmd.label})`,
+                filePath: post.filePath,
+                lineNumber: post.revertLineNumber || post.lineNumber || 1
+              });
+            });
+
+            const stackGap = 24;
+            const placedStack = [];
+            stackItems.forEach((subNode, idx) => {
+              const sz = computeNodeSize(subNode, true, null);
+              const nx = Math.max(24, colCenterX - sz.w / 2);
+              const ny = cursorY;
+              const pObj = {
+                x: nx,
+                y: ny,
+                w: sz.w,
+                h: sz.h,
+                baseH: sz.baseH,
+                sub: sz.sub,
+                title: sz.title,
+                badge: sz.badge,
+                layer: layerIdx,
+                rowIndex: idx
+              };
+              positions.set(subNode.id, pObj);
+              lowerPositions.push({ id: subNode.id, node: subNode, pos: pObj });
+              allNodes.push(subNode);
+              placedStack.push({ node: subNode, pos: pObj });
+              maxSceneX = Math.max(maxSceneX, nx + sz.w + 48);
+              maxLowerY = Math.max(maxLowerY, ny + sz.h);
+              cursorY += sz.h + stackGap;
+            });
+
+            // Connect vertical PRE -> CMD.doRevert() -> POST intra-unit arrows
+            for (let i = 0; i < placedStack.length - 1; i++) {
+              const up = placedStack[i];
+              const dn = placedStack[i + 1];
+              const cx = colCenterX;
+              const y1 = up.pos.y + up.pos.h;
+              const y2 = dn.pos.y;
+              const hookPhase = up.node.kind === 'ROLLBACK_PRE' ? 'PRE' : 'POST';
+              const pts = [[cx, y1], [cx, y2]];
+              unitCmdEdges.push({
+                edge: {
+                  id: `duale_${++dualEdgeSeq}`,
+                  sourceId: up.node.id,
+                  targetId: dn.node.id,
+                  ownerCmdId: cmd.id,
+                  hookPhase,
+                  isHookLink: true,
+                  isRevertEdge: true,
+                  filePath: up.node.filePath,
+                  lineNumber: up.node.lineNumber
+                },
+                srcNode: up.node,
+                dstNode: dn.node,
+                lane: 'REVERT',
+                pts,
+                d: `M ${Math.round(cx * 10) / 10} ${Math.round(y1 * 10) / 10} L ${Math.round(cx * 10) / 10} ${Math.round(y2 * 10) / 10}`,
+                labelX: cx,
+                labelY: (y1 + y2) / 2
+              });
+            }
+
+            unitMeta.set(cmd.id, {
+              cmd,
+              fwdPos: fp,
+              colCenterX,
+              stackIds: placedStack.map(s => s.node.id),
+              entryId: placedStack[0].node.id,
+              entryPos: placedStack[0].pos,
+              exitId: placedStack[placedStack.length - 1].node.id,
+              exitPos: placedStack[placedStack.length - 1].pos,
+              revPath: cmdRevPath,
+              revLine: cmdRevLine
+            });
+
+            cursorY += 20; // gap before any second command row in same column
+          });
+        });
+
+        // Place terminal:REVERTED under Column 0 (START)
+        const startPos = allNodes.find(n => n.kind === 'START_ENTRY')?.id
+          ? positions.get(allNodes.find(n => n.kind === 'START_ENTRY').id)
+          : null;
+        const revTermNode = {
+          id: 'terminal:REVERTED',
+          label: 'REVERTED',
+          qualifiedName: null,
+          kind: 'TERMINAL_COMPLETED',
+          lane: 'REVERT',
+          isRevertedTerminal: true,
+          executeFor: 'LIFO Rollback Terminal State',
+          filePath: null,
+          lineNumber: 1
+        };
+        const revTermSz = computeNodeSize(revTermNode, true, null);
+        const initUnits = rb.cmdNodes
+          .filter(c => (rb.cmdPrevMap.get(c.id)?.size || 0) === 0)
+          .map(c => unitMeta.get(c.id))
+          .filter(Boolean);
+        const avgInitY = initUnits.length
+          ? initUnits.reduce((acc, u) => acc + u.exitPos.y + u.exitPos.h / 2, 0) / initUnits.length
+          : (lowerBandTopY + revTermSz.h / 2);
+        const termCx = startPos ? (startPos.x + startPos.w / 2) : (24 + revTermSz.w / 2);
+        const revTermPos = {
+          x: Math.max(24, termCx - revTermSz.w / 2),
+          y: Math.max(lowerBandTopY, avgInitY - revTermSz.h / 2),
+          w: revTermSz.w,
+          h: revTermSz.h,
+          layer: 0,
+          rowIndex: 0
+        };
+        positions.set(revTermNode.id, revTermPos);
+        lowerPositions.push({ id: revTermNode.id, node: revTermNode, pos: revTermPos });
+        allNodes.push(revTermNode);
+        maxLowerY = Math.max(maxLowerY, revTermPos.y + revTermPos.h);
+
+        // Compute interactive simulation state if active
+        let simState = null;
+        const simFailId = state.simulatedFailId;
+        if (simFailId && positions.has(simFailId) && fwdNodeById.get(simFailId)?.kind === 'COMMAND_EXECUTOR') {
+          const failedCmdNode = fwdNodeById.get(simFailId);
+          // Forward ancestors of failedCmdNode
+          const fwdRevAdj = new Map(fwdExpanded.nodes.map(n => [n.id, []]));
+          fwdExpanded.edges.forEach((e, idx) => {
+            if (e.sourceId && e.targetId && positions.get(e.sourceId)?.layer < positions.get(e.targetId)?.layer) {
+              fwdRevAdj.get(e.targetId)?.push({ sourceId: e.sourceId, edgeId: e.id });
+            }
+          });
+          const activeFwdNodeIds = new Set([simFailId]);
+          const activeFwdEdgeIds = new Set();
+          const fQueue = [simFailId];
+          while (fQueue.length > 0) {
+            const cur = fQueue.shift();
+            (fwdRevAdj.get(cur) || []).forEach(rel => {
+              activeFwdEdgeIds.add(rel.edgeId);
+              if (!activeFwdNodeIds.has(rel.sourceId)) {
+                activeFwdNodeIds.add(rel.sourceId);
+                fQueue.push(rel.sourceId);
+              }
+            });
+          }
+
+          // Revert cascade starting point
+          const selfComp = Boolean(failedCmdNode.compensateOnSelfFailure);
+          const firstRevertCmdIds = selfComp
+            ? [simFailId]
+            : Array.from((rb.cmdPrevMap.get(simFailId) || new Map()).keys());
+
+          const activeRevertCmdIds = new Set();
+          const activeRevertNodeIds = new Set();
+          const activeRevertEdgePairKeys = new Set();
+          const rQueue = [...firstRevertCmdIds];
+          while (rQueue.length > 0) {
+            const cid = rQueue.shift();
+            if (activeRevertCmdIds.has(cid)) continue;
+            activeRevertCmdIds.add(cid);
+            const u = unitMeta.get(cid);
+            if (u) u.stackIds.forEach(nid => activeRevertNodeIds.add(nid));
+            const prevs = rb.cmdPrevMap.get(cid);
+            if (!prevs || prevs.size === 0) {
+              activeRevertNodeIds.add(revTermNode.id);
+              activeRevertEdgePairKeys.add(`${cid}->${revTermNode.id}`);
+            } else {
+              prevs.forEach((_, pid) => {
+                activeRevertEdgePairKeys.add(`${cid}->${pid}`);
+                if (!activeRevertCmdIds.has(pid)) rQueue.push(pid);
+              });
+            }
+          }
+          if (firstRevertCmdIds.length === 0) {
+            activeRevertNodeIds.add(revTermNode.id);
+          }
+
+          simState = {
+            failedCmdId: simFailId,
+            failedCmdLabel: failedCmdNode.label,
+            selfComp,
+            firstRevertCmdIds,
+            activeFwdNodeIds,
+            activeFwdEdgeIds,
+            activeRevertCmdIds,
+            activeRevertNodeIds,
+            activeRevertEdgePairKeys
+          };
+        }
+
+        // Build Right-to-Left LIFO undo transitions across Lower Band (skipping Query corridors)
+        const lifoRawEdges = [];
+        rb.cmdNodes.forEach(cmd => {
+          const fromUnit = unitMeta.get(cmd.id);
+          if (!fromUnit) return;
+          const prevEntries = rb.cmdPrevMap.get(cmd.id);
+          if (!prevEntries || prevEntries.size === 0) {
+            const rootSkip = rb.rootSkippedMap.get(cmd.id);
+            const rootSkippedNames = rootSkip?.skipped || [];
+            const rootSkippedIds = rootSkip?.skippedIds || [];
+            lifoRawEdges.push({
+              id: `duale_${++dualEdgeSeq}`,
+              fromCmdId: cmd.id,
+              toCmdId: revTermNode.id,
+              sourceId: fromUnit.exitId,
+              targetId: revTermNode.id,
+              eventName: 'ROLLBACK DONE',
+              branchLabel: null,
+              skippedQueries: rootSkippedNames,
+              skippedQueryIds: rootSkippedIds,
+              filePath: fromUnit.revPath,
+              lineNumber: fromUnit.revLine
+            });
+            return;
+          }
+          prevEntries.forEach((info, prevCmdId) => {
+            const toUnit = unitMeta.get(prevCmdId);
+            if (!toUnit) return;
+            const skippedList = info.skipped || [];
+            const skippedIds = info.skippedIds || [];
+            lifoRawEdges.push({
+              id: `duale_${++dualEdgeSeq}`,
+              fromCmdId: cmd.id,
+              toCmdId: prevCmdId,
+              sourceId: fromUnit.exitId,
+              targetId: toUnit.entryId,
+              eventName: 'LIFO UNDO',
+              branchLabel: null,
+              skippedQueries: skippedList,
+              skippedQueryIds: skippedIds,
+              filePath: toUnit.revPath,
+              lineNumber: toUnit.revLine
+            });
+          });
+        });
+
+        // Spread multi-port Right-to-Left anchors & bypass intermediate Lower Band cards cleanly
+        const lowerExitLeftBuckets = new Map();
+        const lowerEntryRightBuckets = new Map();
+        const lowerBypassYMap = new Map();
+        const usedLowerBypass = [];
+
+        lifoRawEdges.forEach((edge, idx) => {
+          const srcPos = positions.get(edge.sourceId);
+          const dstPos = positions.get(edge.targetId);
+          const inter = lowerPositions.filter(lp => lp.pos.layer > dstPos.layer && lp.pos.layer < srcPos.layer);
+          const bandMinY = Math.min(srcPos.y + srcPos.h / 2, dstPos.y + dstPos.h / 2) - 18;
+          const bandMaxY = Math.max(srcPos.y + srcPos.h / 2, dstPos.y + dstPos.h / 2) + 18;
+          const blocking = inter.filter(lp => !(lp.pos.y + lp.pos.h < bandMinY || lp.pos.y > bandMaxY));
+          if (blocking.length > 0) {
+            const allMaxY = Math.max(...inter.map(lp => lp.pos.y + lp.pos.h), maxLowerY);
+            let candY = allMaxY + 32;
+            while (usedLowerBypass.some(t => !(t.maxL <= dstPos.layer || t.minL >= srcPos.layer) && Math.abs(t.y - candY) < 34)) {
+              candY += 36;
+            }
+            usedLowerBypass.push({ minL: dstPos.layer, maxL: srcPos.layer, y: candY });
+            lowerBypassYMap.set(idx, candY);
+            maxLowerY = Math.max(maxLowerY, candY + 24);
+          }
+
+          const bypassY = lowerBypassYMap.get(idx);
+          const srcApproachY = bypassY != null ? bypassY : (dstPos.y + dstPos.h / 2);
+          const dstApproachY = bypassY != null ? bypassY : (srcPos.y + srcPos.h / 2);
+          if (!lowerExitLeftBuckets.has(edge.sourceId)) lowerExitLeftBuckets.set(edge.sourceId, []);
+          lowerExitLeftBuckets.get(edge.sourceId).push({ idx, sortY: srcApproachY });
+          if (!lowerEntryRightBuckets.has(edge.targetId)) lowerEntryRightBuckets.set(edge.targetId, []);
+          lowerEntryRightBuckets.get(edge.targetId).push({ idx, sortY: dstApproachY });
+        });
+
+        const lowerExitPts = new Map();
+        const lowerEntryPts = new Map();
+        const assignLeftRightPorts = (buckets, outMap, isRightSide) => {
+          buckets.forEach((items, nodeId) => {
+            items.sort((a, b) => a.sortY - b.sortY || a.idx - b.idx);
+            const pos = positions.get(nodeId);
+            const span = Math.max(12, pos.h - 16);
+            const step = items.length > 1 ? Math.min(20, span / (items.length - 1)) : 0;
+            const startOff = -((items.length - 1) * step) / 2;
+            items.forEach((item, i) => {
+              outMap.set(item.idx, {
+                x: isRightSide ? (pos.x + pos.w) : pos.x,
+                y: pos.y + pos.h / 2 + startOff + i * step
+              });
+            });
+          });
+        };
+        assignLeftRightPorts(lowerExitLeftBuckets, lowerExitPts, false);
+        assignLeftRightPorts(lowerEntryRightBuckets, lowerEntryPts, true);
+
+        const lowerOccupied = allNodes.map(n => positions.get(n.id)).filter(Boolean).map(p => ({ x: p.x, y: p.y, w: p.w, h: p.h }));
+        const queryTickMinSkipY = new Map();
+
+        const sampleHorizontalYAtX = (pts, targetX, sp, ep) => {
+          for (let i = 0; i < pts.length - 1; i++) {
+            const [x1, y1] = pts[i];
+            const [x2, y2] = pts[i + 1];
+            if (Math.abs(y1 - y2) < 0.5) {
+              const minSegX = Math.min(x1, x2) - 1;
+              const maxSegX = Math.max(x1, x2) + 1;
+              if (targetX >= minSegX && targetX <= maxSegX) return y1;
+            }
+          }
+          return Math.abs(targetX - sp.x) <= Math.abs(targetX - ep.x) ? sp.y : ep.y;
+        };
+
+        lifoRawEdges.forEach((edge, idx) => {
+          const srcPos = positions.get(edge.sourceId);
+          const dstPos = positions.get(edge.targetId);
+          const sp = lowerExitPts.get(idx) || { x: srcPos.x, y: srcPos.y + srcPos.h / 2 };
+          const ep = lowerEntryPts.get(idx) || { x: dstPos.x + dstPos.w, y: dstPos.y + dstPos.h / 2 };
+          const bypassY = lowerBypassYMap.get(idx);
+
+          const skippedTargets = (edge.skippedQueryIds || [])
+            .map(qId => {
+              const qNode = fwdNodeById.get(qId);
+              const qPos = positions.get(qId);
+              return (qNode && qPos) ? { qId, qNode, qPos, qx: qPos.x + qPos.w / 2 } : null;
+            })
+            .filter(Boolean);
+
+          let pts;
+          let lx, ly;
+          if (bypassY != null) {
+            const ex = sp.x - 22;
+            const en = ep.x + 22;
+            pts = [[sp.x, sp.y], [ex, sp.y], [ex, bypassY], [en, bypassY], [en, ep.y], [ep.x, ep.y]];
+            lx = (ex + en) / 2;
+            ly = bypassY;
+          } else if (Math.abs(sp.y - ep.y) < 1.5) {
+            pts = [[sp.x, sp.y], [ep.x, ep.y]];
+            lx = (sp.x + ep.x) / 2;
+            ly = sp.y;
+          } else {
+            // Pick a step X that keeps every skipped QueryExecutor center X on a clean horizontal segment
+            let midX = (sp.x + ep.x) / 2;
+            if (skippedTargets.length > 0 && sp.x - ep.x > 64) {
+              const blockedMid = qx => Math.abs(midX - qx) < 72;
+              if (skippedTargets.some(t => blockedMid(t.qx))) {
+                const leftCand = Math.max(ep.x + 26, Math.min(...skippedTargets.map(t => t.qx)) - 76);
+                const rightCand = Math.min(sp.x - 26, Math.max(...skippedTargets.map(t => t.qx)) + 76);
+                const candidates = [ep.x + 28, sp.x - 28, leftCand, rightCand].filter(cx => cx >= ep.x + 22 && cx <= sp.x - 22);
+                const cleanCand = candidates.find(cx => skippedTargets.every(t => Math.abs(cx - t.qx) >= 68));
+                if (cleanCand != null) midX = cleanCand;
+              }
+            }
+            pts = [[sp.x, sp.y], [midX, sp.y], [midX, ep.y], [ep.x, ep.y]];
+            lx = Math.abs(midX - ep.x) >= Math.abs(sp.x - midX) ? (midX + ep.x) / 2 : (sp.x + midX) / 2;
+            ly = Math.abs(midX - ep.x) >= Math.abs(sp.x - midX) ? ep.y : sp.y;
+          }
+
+          // Place each `skip: <Query>` badge at the EXACT center X below its respective QueryExecutor
+          const skipAnchors = [];
+          skippedTargets.forEach(({ qId, qNode, qx }) => {
+            const skipText = `skip: ${qNode.label}`;
+            const dispText = skipText.length > 28 ? skipText.slice(0, 25) + '...' : skipText;
+            const sw = Math.min(200, Math.max(60, dispText.length * 6.2 + 14));
+            let sy = sampleHorizontalYAtX(pts, qx, sp, ep);
+            while (lowerOccupied.some(o => boxesOverlap({ x: qx - sw / 2, y: sy - 10, w: sw, h: 20 }, o, 4))) {
+              sy += 22;
+            }
+            lowerOccupied.push({ x: qx - sw / 2, y: sy - 10, w: sw, h: 20 });
+            maxLowerY = Math.max(maxLowerY, sy + 20);
+            skipAnchors.push({ qId, qName: qNode.label, text: dispText, x: qx, y: sy });
+
+            const prevMin = queryTickMinSkipY.get(qId);
+            if (prevMin == null || sy < prevMin) queryTickMinSkipY.set(qId, sy);
+          });
+
+          // Collision guard for edge action pill (LIFO UNDO / ROLLBACK DONE) against cards & skip badges
+          const evW = edge.eventName ? Math.max(76, edge.eventName.length * 6.0 + 14) : 84;
+          while (lowerOccupied.some(o => boxesOverlap({ x: lx - evW / 2, y: ly - 10, w: evW, h: 20 }, o, 4))) {
+            ly += 22;
+          }
+          lowerOccupied.push({ x: lx - evW / 2, y: ly - 10, w: evW, h: 20 });
+          maxLowerY = Math.max(maxLowerY, ly + 22);
+
+          const srcNode = allNodes.find(n => n.id === edge.sourceId);
+          const dstNode = allNodes.find(n => n.id === edge.targetId);
+          combinedRouted.push({
+            edge: { ...edge, isRevertEdge: true, pairKey: `${edge.fromCmdId}->${edge.toCmdId}`, skipAnchors },
+            srcNode,
+            dstNode,
+            lane: 'REVERT',
+            pts,
+            d: pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(pt[0] * 10) / 10} ${Math.round(pt[1] * 10) / 10}`).join(' '),
+            labelX: lx,
+            labelY: ly
+          });
+        });
+
+        // Draw faint column alignment ticks from each skipped QueryExecutor bottom directly down to its aligned `skip:` badge
+        queryTickMinSkipY.forEach((minSkipY, qId) => {
+          const qp = positions.get(qId);
+          if (!qp) return;
+          const qx = qp.x + qp.w / 2;
+          laneDecorations.push({
+            type: 'QUERY_SKIP_TICK',
+            x: qx,
+            y1: qp.y + qp.h + 2,
+            y2: Math.max(qp.y + qp.h + 6, minSkipY - 11)
+          });
+        });
+
+        unitCmdEdges.forEach(item => combinedRouted.push(item));
+
+        // Failure Drop Trigger Guides & Active Failure Trace Drop
+        if (simState) {
+          const failedUnit = unitMeta.get(simState.failedCmdId);
+          const fp = failedUnit?.fwdPos || positions.get(simState.failedCmdId);
+          const targetIds = simState.firstRevertCmdIds.length > 0 ? simState.firstRevertCmdIds : [revTermNode.id];
+
+          targetIds.forEach((tid, tIdx) => {
+            const targetPos = tid === revTermNode.id ? revTermPos : unitMeta.get(tid)?.entryPos;
+            if (!fp || !targetPos) return;
+            const dropX = fp.x + fp.w / 2;
+            const dropY = fp.y + fp.h;
+            const entryX = targetPos.x + targetPos.w / 2;
+            const entryY = targetPos.y;
+            const busY = dividerY + (tIdx * 16);
+            const colLayerMaxX = fwdLayout.layerRanges.get(fp.layer)?.maxX ?? (fp.x + fp.w);
+            const hasLowerRowInCol = rb.cmdNodes.some(c => {
+              const p = positions.get(c.id);
+              return p && p.layer === fp.layer && p.y > fp.y;
+            });
+            let pts;
+            if (hasLowerRowInCol) {
+              const sideX = colLayerMaxX + 18;
+              pts = [[fp.x + fp.w, fp.y + fp.h * 0.72], [sideX, fp.y + fp.h * 0.72], [sideX, busY], [entryX, busY], [entryX, entryY]];
+            } else {
+              pts = Math.abs(dropX - entryX) < 2
+                ? [[dropX, dropY], [entryX, entryY]]
+                : [[dropX, dropY], [dropX, busY], [entryX, busY], [entryX, entryY]];
+            }
+            const labelPosX = hasLowerRowInCol ? (colLayerMaxX + 18 + entryX) / 2 : (dropX + entryX) / 2;
+            const labelPosY = busY;
+            combinedRouted.push({
+              edge: {
+                id: `duale_fail_${tIdx}`,
+                sourceId: simState.failedCmdId,
+                targetId: tid === revTermNode.id ? revTermNode.id : unitMeta.get(tid).entryId,
+                branchLabel: simState.selfComp ? '⚡ FAIL (compensateThisStep)' : '⚡ ON FAIL',
+                eventName: tid === revTermNode.id ? 'NO PRIOR COMMANDS' : 'START LIFO REVERT',
+                isFailureDrop: true,
+                filePath: fwdNodeById.get(simState.failedCmdId)?.filePath,
+                lineNumber: fwdNodeById.get(simState.failedCmdId)?.lineNumber
+              },
+              srcNode: fwdNodeById.get(simState.failedCmdId),
+              dstNode: tid === revTermNode.id ? revTermNode : allNodes.find(n => n.id === unitMeta.get(tid).entryId),
+              lane: 'FAILURE_DROP',
+              pts,
+              d: pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(pt[0] * 10) / 10} ${Math.round(pt[1] * 10) / 10}`).join(' '),
+              labelX: labelPosX,
+              labelY: labelPosY
+            });
+          });
+        } else {
+          // Subtle column-pairing dotted anchor guides (plus self-revert marker when compensateThisStep is configured)
+          rb.cmdNodes.forEach(cmd => {
+            const u = unitMeta.get(cmd.id);
+            if (!u) return;
+            const fp = u.fwdPos;
+            const hasLowerRowInCol = rb.cmdNodes.some(other => {
+              const op = positions.get(other.id);
+              return op && op.layer === fp.layer && op.y > fp.y;
+            });
+            if (cmd.compensateOnSelfFailure && !hasLowerRowInCol) {
+              const cx = u.colCenterX;
+              combinedRouted.push({
+                edge: {
+                  id: `duale_self_${cmd.id}`,
+                  sourceId: cmd.id,
+                  targetId: u.entryId,
+                  eventName: '⚡ self-revert',
+                  isSelfRevertGuide: true,
+                  filePath: u.revPath,
+                  lineNumber: u.revLine
+                },
+                lane: 'PAIR_GUIDE',
+                pts: [[cx, fp.y + fp.h], [cx, u.entryPos.y]],
+                d: `M ${Math.round(cx)} ${Math.round(fp.y + fp.h)} L ${Math.round(cx)} ${Math.round(u.entryPos.y)}`,
+                labelX: cx,
+                labelY: dividerY
+              });
+            } else if (!hasLowerRowInCol) {
+              const cx = u.colCenterX;
+              laneDecorations.push({
+                type: 'PAIR_TICK',
+                x: cx,
+                y1: fp.y + fp.h + 2,
+                y2: u.entryPos.y - 4
+              });
+            }
+          });
+        }
+
+        maxSceneY = Math.max(maxSceneY, maxLowerY + 38);
+        return {
+          nodes: allNodes,
+          positions,
+          routed: combinedRouted,
+          laneDecorations,
+          bounds: { width: Math.max(maxSceneX, revTermPos.x + revTermPos.w + 48), height: maxSceneY },
+          cmdCount: rb.cmdNodes.length,
+          skippedQueryCount: rb.skippedAllQueries.length,
+          hookCount,
+          simState
+        };
+      }
+
+      /**
        * Expand raw graph edges that carry if/else/switch conditions into explicit
        * standard flowchart DECISION_DIAMOND nodes so branches are visually clear.
        */
       function expandWithConditionDiamonds(rawGraph, isRollback) {
         if (isRollback) {
-          return {
-            nodes: rawGraph.nodes.map(n => ({ ...n })),
-            edges: rawGraph.edges.map(e => ({ ...e }))
-          };
+          return buildRollbackFlow(rawGraph);
         }
 
         const nodes = rawGraph.nodes.map(n => ({ ...n }));
@@ -1610,11 +2762,20 @@
       }
 
       function nodeKindBadge(node, isRollback) {
-        const base = node.kind === 'START_ENTRY' ? 'START' :
-                     node.kind === 'COMMAND_EXECUTOR'
-                       ? (node.runtime === 'REACTIVE' ? 'CMD • REACTIVE' : 'CMD')
-                       : (node.runtime === 'REACTIVE' ? 'QRY • REACTIVE' : 'QRY');
-        return (isRollback && node.kind === 'QUERY_EXECUTOR') ? `${base} • PRUNED` : base;
+        if (node.kind === 'ROLLBACK_PRE') {
+          return node.runtime === 'REACTIVE' ? 'PRE • REACTIVE' : 'PRE';
+        }
+        if (node.kind === 'ROLLBACK_POST') {
+          return node.runtime === 'REACTIVE' ? 'POST • REACTIVE' : 'POST';
+        }
+        if (node.kind === 'START_ENTRY') return 'START';
+        if (node.kind === 'COMMAND_EXECUTOR') {
+          if (isRollback || node.isRollbackMode) {
+            return node.runtime === 'REACTIVE' ? 'CMD • REVERT • REACTIVE' : 'CMD • REVERT';
+          }
+          return node.runtime === 'REACTIVE' ? 'CMD • REACTIVE' : 'CMD';
+        }
+        return node.runtime === 'REACTIVE' ? 'QRY • REACTIVE' : 'QRY';
       }
 
       function formatNodeSubtitle(node) {
@@ -1637,7 +2798,14 @@
       }
 
       function estimateEdgePillWidth(e, isRollback) {
-        if (isRollback) return 94;
+        if (isRollback) {
+          if (e.isHookLink && !e.branchLabel && !e.eventName) return 0;
+          let rw = e.eventName ? Math.max(76, e.eventName.length * 6.0 + 14) : 0;
+          if (e.branchLabel) {
+            rw = Math.max(rw, Math.min(200, Math.max(60, e.branchLabel.length * 6.2 + 14)));
+          }
+          return rw;
+        }
         let w = 0;
         if (e.branchLabel) {
           w = Math.max(w, Math.min(180, Math.max(46, e.branchLabel.length * 6.5 + 14)));
@@ -1847,14 +3015,9 @@
           const tl = layerOf.get(e.targetId);
           if (sl == null || tl == null || tl <= sl) return;
           const srcNode = nodeMap.get(e.sourceId);
-          const isBottom = !isRollback && srcNode?.kind === 'DECISION_DIAMOND' && e.branchPort === 'bottom';
-          if (isRollback) {
-            portCountsMap.get(e.targetId).outCount++;
-            portCountsMap.get(e.sourceId).inCount++;
-          } else {
-            if (!isBottom) portCountsMap.get(e.sourceId).outCount++;
-            portCountsMap.get(e.targetId).inCount++;
-          }
+          const isBottom = srcNode?.kind === 'DECISION_DIAMOND' && e.branchPort === 'bottom';
+          if (!isBottom) portCountsMap.get(e.sourceId).outCount++;
+          portCountsMap.get(e.targetId).inCount++;
         });
 
         const sizes = new Map(nodes.map(n => [n.id, computeNodeSize(n, isRollback, portCountsMap.get(n.id))]));
@@ -2036,8 +3199,6 @@
         const outRightBuckets = new Map();
         const outBottomBuckets = new Map();
         const inLeftBuckets = new Map();
-        const rbOutLeftBuckets = new Map();
-        const rbInRightBuckets = new Map();
 
         validEdges.forEach((edge, idx) => {
           const srcPos = positions.get(edge.sourceId);
@@ -2049,23 +3210,16 @@
           const srcApproachY = bypassY != null ? bypassY : (srcPos.y + srcPos.h / 2);
           const dstApproachY = bypassY != null ? bypassY : (dstPos.y + dstPos.h / 2);
 
-          if (isRollback) {
-            if (!rbOutLeftBuckets.has(edge.targetId)) rbOutLeftBuckets.set(edge.targetId, []);
-            rbOutLeftBuckets.get(edge.targetId).push({ edge, idx, sortY: srcApproachY });
-            if (!rbInRightBuckets.has(edge.sourceId)) rbInRightBuckets.set(edge.sourceId, []);
-            rbInRightBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
+          const isBottom = srcNode?.kind === 'DECISION_DIAMOND' && edge.branchPort === 'bottom';
+          if (isBottom) {
+            if (!outBottomBuckets.has(edge.sourceId)) outBottomBuckets.set(edge.sourceId, []);
+            outBottomBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
           } else {
-            const isBottom = srcNode?.kind === 'DECISION_DIAMOND' && edge.branchPort === 'bottom';
-            if (isBottom) {
-              if (!outBottomBuckets.has(edge.sourceId)) outBottomBuckets.set(edge.sourceId, []);
-              outBottomBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
-            } else {
-              if (!outRightBuckets.has(edge.sourceId)) outRightBuckets.set(edge.sourceId, []);
-              outRightBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
-            }
-            if (!inLeftBuckets.has(edge.targetId)) inLeftBuckets.set(edge.targetId, []);
-            inLeftBuckets.get(edge.targetId).push({ edge, idx, sortY: srcApproachY });
+            if (!outRightBuckets.has(edge.sourceId)) outRightBuckets.set(edge.sourceId, []);
+            outRightBuckets.get(edge.sourceId).push({ edge, idx, sortY: dstApproachY });
           }
+          if (!inLeftBuckets.has(edge.targetId)) inLeftBuckets.set(edge.targetId, []);
+          inLeftBuckets.get(edge.targetId).push({ edge, idx, sortY: srcApproachY });
         });
 
         const assignVerticalPorts = (buckets, targetMap, getAnchor) => {
@@ -2085,8 +3239,6 @@
 
         assignVerticalPorts(outRightBuckets, exitMeta, p => ({ x: p.x + p.w, baseY: p.y + p.h / 2 }));
         assignVerticalPorts(inLeftBuckets, entryMeta, p => ({ x: p.x, baseY: p.y + p.h / 2 }));
-        assignVerticalPorts(rbOutLeftBuckets, exitMeta, p => ({ x: p.x, baseY: p.y + p.h / 2 }));
-        assignVerticalPorts(rbInRightBuckets, entryMeta, p => ({ x: p.x + p.w, baseY: p.y + p.h / 2 }));
 
         outBottomBuckets.forEach((items, nodeId) => {
           items.sort((a, b) => a.sortY - b.sortY || a.idx - b.idx);
@@ -2160,8 +3312,8 @@
           const srcPos = positions.get(edge.sourceId);
           const dstPos = positions.get(edge.targetId);
           if (dstPos.layer > srcPos.layer) return;
-          const fromId = isRollback ? edge.targetId : edge.sourceId;
-          const toId = isRollback ? edge.sourceId : edge.targetId;
+          const fromId = edge.sourceId;
+          const toId = edge.targetId;
           const fromPos = positions.get(fromId);
           const toPos = positions.get(toId);
           const entry = { edge, idx, fromId, toId, spanPx: Math.abs((fromPos.x + fromPos.w / 2) - (toPos.x + toPos.w / 2)) };
@@ -2216,39 +3368,11 @@
           let pts;
           const labelCandidates = [];
           if (isBackEdge) {
-            const p1 = backStartPts.get(idx) || {
-              x: isRollback ? (dstPos.x + dstPos.w / 2) : (srcPos.x + srcPos.w / 2),
-              y: isRollback ? dstPos.y : srcPos.y
-            };
-            const p2 = backEndPts.get(idx) || {
-              x: isRollback ? (srcPos.x + srcPos.w / 2) : (dstPos.x + dstPos.w / 2),
-              y: isRollback ? srcPos.y : dstPos.y
-            };
+            const p1 = backStartPts.get(idx) || { x: srcPos.x + srcPos.w / 2, y: srcPos.y };
+            const p2 = backEndPts.get(idx) || { x: dstPos.x + dstPos.w / 2, y: dstPos.y };
             const arcY = backArcYMap.get(idx) ?? (topBackFloorY - 40);
             pts = [[p1.x, p1.y], [p1.x, arcY], [p2.x, arcY], [p2.x, p2.y]];
             labelCandidates.push({ x: (p1.x + p2.x) / 2, y: arcY });
-          } else if (isRollback) {
-            const sx = dstPos.x;
-            const sy = exitMeta.get(idx)?.y ?? (dstPos.y + dstPos.h / 2);
-            const tx = srcPos.x + srcPos.w;
-            const ty = entryMeta.get(idx)?.y ?? (srcPos.y + srcPos.h / 2);
-            const bypassY = bypassInfo.get(idx);
-
-            if (bypassY != null) {
-              const exitX = assignedLaneX.get(idx)?.[dstPos.layer - 1] ?? (sx - 28);
-              const entryX = assignedLaneX.get(idx)?.[srcPos.layer] ?? (tx + 28);
-              pts = [[sx, sy], [exitX, sy], [exitX, bypassY], [entryX, bypassY], [entryX, ty], [tx, ty]];
-              labelCandidates.push({ x: (exitX + entryX) / 2, y: bypassY });
-            } else if (Math.abs(sy - ty) < 1.5) {
-              pts = [[sx, sy], [tx, ty]];
-              labelCandidates.push({ x: (sx + tx) / 2, y: sy });
-            } else {
-              const laneX = assignedLaneX.get(idx)?.[dstPos.layer - 1] ?? (sx + tx) / 2;
-              pts = [[sx, sy], [laneX, sy], [laneX, ty], [tx, ty]];
-              if (sx - laneX >= 56) labelCandidates.push({ x: (sx + laneX) / 2, y: sy });
-              if (laneX - tx >= 56) labelCandidates.push({ x: (laneX + tx) / 2, y: ty });
-              labelCandidates.push({ x: laneX, y: (sy + ty) / 2 });
-            }
           } else {
             const startPt = exitMeta.get(idx) || { x: srcPos.x + srcPos.w, y: srcPos.y + srcPos.h / 2 };
             const endPt = entryMeta.get(idx) || { x: dstPos.x, y: dstPos.y + dstPos.h / 2 };
@@ -2351,9 +3475,14 @@
           const e = r.edge;
           let tagW = 0, tagH = 0;
           if (isRollback) {
-            const txt = r.srcNode?.kind === 'QUERY_EXECUTOR' ? 'SKIP (PRUNED)' : 'LIFO REVERT';
-            tagW = txt.length * 6.2 + 14;
-            tagH = 18;
+            if (e.branchLabel) {
+              tagW = Math.max(tagW, Math.min(200, Math.max(60, e.branchLabel.length * 6.2 + 14)));
+              tagH += 18;
+            }
+            if (e.eventName) {
+              tagW = Math.max(tagW, Math.max(76, e.eventName.length * 6.0 + 14));
+              tagH += (tagH > 0 ? 15 : 18);
+            }
           } else {
             const modeTag = e.executionMode === 'ASYNC_PAUSED' ? 'ASYNC • PAUSE' :
                             e.executionMode === 'SYNC_PAUSED' ? 'PAUSE' : '';
@@ -2430,7 +3559,7 @@
       function setDiagramControlsEnabled(enabled) {
         if (!enabled) closeExecutorDropdown();
         if (executorComboWrap) executorComboWrap.classList.toggle('disabled', !enabled);
-        ['btnForward', 'btnRollback', 'executorSearchInput', 'executorClearBtn', 'executorPickerBtn', 'btnZoomOut', 'btnZoomIn', 'btnFit', 'btnSaveHtml', 'btnSaveSvg'].forEach(id => {
+        ['btnUnified', 'btnForward', 'btnRollback', 'executorSearchInput', 'executorClearBtn', 'executorPickerBtn', 'btnResetFailSim', 'btnZoomOut', 'btnZoomIn', 'btnFit', 'btnSaveHtml', 'btnSaveSvg'].forEach(id => {
           const el = document.getElementById(id);
           if (el) el.disabled = !enabled;
         });
@@ -2496,6 +3625,7 @@
 
       function renderGraph() {
         hideTooltip();
+        if (lanesLayer) lanesLayer.innerHTML = '';
         edgesLayer.innerHTML = '';
         nodesLayer.innerHTML = '';
 
@@ -2512,6 +3642,7 @@
           ? g.validationIssues.filter(i => i.severity === 'ERROR')
           : [];
         if (blockingErrors.length > 0) {
+          if (failSimStatus) failSimStatus.classList.remove('visible');
           showValidationErrorsView(g, blockingErrors);
           return;
         }
@@ -2520,6 +3651,7 @@
         if (!g || !g.nodes || g.nodes.length === 0) {
           diagramStage.style.display = 'none';
           if (legendEl) legendEl.style.display = 'none';
+          if (failSimStatus) failSimStatus.classList.remove('visible');
           emptyState.style.display = 'flex';
           state.nodePositions = new Map();
           state.nodeElements = new Map();
@@ -2537,50 +3669,188 @@
         emptyState.style.display = 'none';
         setDiagramControlsEnabled(true);
 
-        document.getElementById('titleText').textContent = g.domainEntityName + ' — Saga Flow';
-        const execCount = g.nodes.filter(n => n.kind === 'COMMAND_EXECUTOR' || n.kind === 'QUERY_EXECUTOR').length;
+        const c = palette();
+        const isUnified = state.mode === 'unified';
+        const isRollback = state.mode === 'rollback';
         const warnCount = Array.isArray(g.validationIssues)
           ? g.validationIssues.filter(i => i.severity === 'WARNING').length
           : 0;
         const warnText = warnCount > 0 ? ` • ${warnCount} warning${warnCount === 1 ? '' : 's'}` : '';
-        document.getElementById('statsBadge').textContent = `${execCount} executors • ${g.edges.length} transitions${warnText}`;
 
-        const c = palette();
-        const isRollback = state.mode === 'rollback';
+        let renderNodes, positions, routed, boundsWidth, boundsHeight, simState = null;
 
-        const expanded = expandWithConditionDiamonds(g, isRollback);
-        const { positions, layerRanges, bounds } = layoutLeftToRight(expanded.nodes, expanded.edges, isRollback);
+        if (isUnified) {
+          const scene = buildDualLaneSagaScene(g);
+          renderNodes = scene.nodes;
+          positions = scene.positions;
+          routed = scene.routed;
+          simState = scene.simState;
+          boundsWidth = scene.bounds.width;
+          boundsHeight = scene.bounds.height;
+
+          document.getElementById('titleText').textContent = g.domainEntityName + ' — Unified Saga Flow';
+          const skipText = scene.skippedQueryCount ? ` • ${scene.skippedQueryCount} quer${scene.skippedQueryCount === 1 ? 'y' : 'ies'} bypassed` : '';
+          const hookText = scene.hookCount ? ` • ${scene.hookCount} hooks` : '';
+          document.getElementById('statsBadge').textContent = `${scene.cmdCount || 0} commands${skipText}${hookText}${warnText}`;
+
+          if (failSimStatus) failSimStatus.classList.add('visible');
+          if (failSimPill && btnResetFailSim) {
+            if (simState) {
+              const targetText = simState.selfComp
+                ? `self-reverts ${simState.failedCmdLabel}`
+                : (simState.firstRevertCmdIds.length > 0 ? 'unwinds preceding Commands' : 'root step (no prior commands)');
+              failSimPill.textContent = `⚡ Failing at ${simState.failedCmdLabel} → ${targetText}`;
+              failSimPill.classList.add('active');
+              btnResetFailSim.style.display = 'inline-flex';
+            } else {
+              failSimPill.textContent = 'Click ⚡ on any Command card to simulate failure & trace revert';
+              failSimPill.classList.remove('active');
+              btnResetFailSim.style.display = 'none';
+            }
+          }
+
+          if (lanesLayer) {
+            scene.laneDecorations.forEach(dec => {
+              if (dec.type === 'DIVIDER') {
+                lanesLayer.appendChild(svgEl('line', {
+                  x1: 16, y1: dec.y, x2: Math.max(800, boundsWidth - 16), y2: dec.y,
+                  stroke: c.border,
+                  'stroke-width': 1.2,
+                  'stroke-dasharray': '7,5'
+                }));
+              } else if (dec.type === 'LANE_HEADER') {
+                const lw = dec.text.length * 6.5 + 18;
+                const lhColor = dec.kind === 'FORWARD' ? c.accent : c.post;
+                lanesLayer.appendChild(svgEl('rect', {
+                  x: dec.x, y: dec.y - 12, width: lw, height: 19, rx: 5,
+                  fill: c.surface2,
+                  stroke: dec.kind === 'FORWARD' ? c.border : c.post,
+                  'stroke-width': 1
+                }));
+                lanesLayer.appendChild(svgEl('text', {
+                  x: dec.x + 9, y: dec.y + 1,
+                  fill: lhColor,
+                  'font-size': 9.5,
+                  'font-weight': 700,
+                  'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+                }, dec.text));
+              } else if (dec.type === 'PAIR_TICK') {
+                lanesLayer.appendChild(svgEl('line', {
+                  x1: dec.x, y1: dec.y1, x2: dec.x, y2: dec.y2,
+                  stroke: c.border,
+                  'stroke-width': 1,
+                  'stroke-dasharray': '3,4',
+                  opacity: '0.65'
+                }));
+              } else if (dec.type === 'QUERY_SKIP_TICK') {
+                lanesLayer.appendChild(svgEl('line', {
+                  x1: dec.x, y1: dec.y1, x2: dec.x, y2: dec.y2,
+                  stroke: c.qry,
+                  'stroke-width': 1,
+                  'stroke-dasharray': '2,4',
+                  opacity: '0.45'
+                }));
+              }
+            });
+          }
+        } else {
+          if (failSimStatus) failSimStatus.classList.remove('visible');
+          const expanded = expandWithConditionDiamonds(g, isRollback);
+          if (isRollback && (!expanded.nodes || expanded.nodes.length === 0)) {
+            diagramStage.style.display = 'none';
+            if (legendEl) legendEl.style.display = 'none';
+            emptyState.style.display = 'flex';
+            emptyState.innerHTML = '<div>No <code>CommandExecutor</code> steps to revert in Revert Only view.</div>' +
+              '<div style="font-size:12px">Read-only <code>QueryExecutor</code> components do not implement <code>doRevert()</code> and are skipped during rollback.</div>';
+            state.nodePositions = new Map();
+            state.nodeElements = new Map();
+            populateExecutorSelect([], null);
+            document.getElementById('statsBadge').textContent = `0 commands • ${expanded.skippedQueryCount || 0} queries skipped`;
+            return;
+          }
+          emptyState.innerHTML = '<div>No Saga flow transitions found for this DomainEntity yet.</div>' +
+            '<div style="font-size:12px">Add <code>SagaTemplate.init(...).startWith(...)</code> or executors implementing <code>doProcess</code>.</div>';
+
+          document.getElementById('titleText').textContent = g.domainEntityName + (isRollback ? ' — LIFO Rollback' : ' — Saga Flow');
+          if (isRollback) {
+            const skipText = expanded.skippedQueryCount ? ` (${expanded.skippedQueryCount} quer${expanded.skippedQueryCount === 1 ? 'y' : 'ies'} skipped)` : '';
+            const hookText = expanded.hookCount ? ` • ${expanded.hookCount} pre/post hook${expanded.hookCount === 1 ? '' : 's'}` : '';
+            document.getElementById('statsBadge').textContent = `${expanded.cmdCount || 0} command${expanded.cmdCount === 1 ? '' : 's'}${skipText}${hookText}${warnText}`;
+          } else {
+            const execCount = g.nodes.filter(n => n.kind === 'COMMAND_EXECUTOR' || n.kind === 'QUERY_EXECUTOR').length;
+            document.getElementById('statsBadge').textContent = `${execCount} executors • ${g.edges.length} transitions${warnText}`;
+          }
+
+          const layout = layoutLeftToRight(expanded.nodes, expanded.edges, isRollback);
+          positions = layout.positions;
+          renderNodes = expanded.nodes;
+          const nodeById = new Map(expanded.nodes.map(n => [n.id, n]));
+          const routedRes = routeAllEdges(expanded.edges, positions, nodeById, layout.layerRanges, isRollback);
+          routed = routedRes.routed;
+          boundsWidth = layout.bounds.width;
+          boundsHeight = Math.max(layout.bounds.height, routedRes.finalHeight);
+        }
+
         state.nodePositions = positions;
         state.nodeElements = new Map();
-        populateExecutorSelect(expanded.nodes, positions);
-        const nodeById = new Map(expanded.nodes.map(n => [n.id, n]));
-
-        const { routed, finalHeight } = routeAllEdges(expanded.edges, positions, nodeById, layerRanges, isRollback);
+        populateExecutorSelect(renderNodes, positions);
         state.contentBounds = {
-          width: bounds.width,
-          height: Math.max(bounds.height, finalHeight)
+          width: boundsWidth,
+          height: boundsHeight
         };
         lastSvgScaleKey = '';
         applyTransformNow();
 
         // Render routed edges
-        routed.forEach(({ edge, srcNode, dstNode, d, labelX, labelY }) => {
-          const isBranch = !isRollback && Boolean(edge.branchLabel);
-          const strokeColor = isRollback ? c.post : (isBranch ? c.condBorder : c.edge);
-          const markerEnd = isRollback ? 'url(#arrowRevert)' : (isBranch ? 'url(#arrowCond)' : 'url(#arrowForward)');
-          const dash = edge.isPauseResumeTransition || isRollback ? '6,4' : undefined;
+        routed.forEach(({ edge, srcNode, dstNode, lane, d, labelX, labelY }) => {
+          const isEdgeRollback = isRollback || lane === 'REVERT' || edge.isRevertEdge;
+          const isFailDrop = lane === 'FAILURE_DROP' || edge.isFailureDrop;
+          const isPairGuide = lane === 'PAIR_GUIDE' || edge.isSelfRevertGuide;
+          const isBranch = !isEdgeRollback && !isFailDrop && !isPairGuide && Boolean(edge.branchLabel);
+          const isPreHookEdge = isEdgeRollback && edge.hookPhase === 'PRE';
+
+          const strokeColor = isFailDrop ? c.err :
+                              isPairGuide ? c.post :
+                              isEdgeRollback ? (isPreHookEdge ? c.pre : c.post) :
+                              (isBranch ? c.condBorder : c.edge);
+          const markerEnd = isFailDrop ? 'url(#arrowFail)' :
+                            isPairGuide ? 'url(#arrowRevert)' :
+                            isEdgeRollback ? (isPreHookEdge ? 'url(#arrowPre)' : 'url(#arrowRevert)') :
+                            (isBranch ? 'url(#arrowCond)' : 'url(#arrowForward)');
+          const dash = edge.isPauseResumeTransition || isFailDrop || isPairGuide || (isEdgeRollback && !edge.isHookLink) ? '6,4' : undefined;
+
+          let simEdgeClass = '';
+          if (simState) {
+            if (isFailDrop) {
+              simEdgeClass = ' sim-active-revert';
+            } else if (isEdgeRollback) {
+              const activeHook = edge.isHookLink && simState.activeRevertCmdIds.has(edge.ownerCmdId);
+              const activeUndo = edge.pairKey && simState.activeRevertEdgePairKeys.has(edge.pairKey);
+              simEdgeClass = (activeHook || activeUndo) ? ' sim-active-revert' : ' sim-dim';
+            } else {
+              simEdgeClass = simState.activeFwdEdgeIds.has(edge.id) ? '' : ' sim-dim';
+            }
+          }
 
           const edgeClickable = Boolean(edge.filePath);
           const edgeGroup = svgEl('g', {
-            class: edgeClickable ? 'edge-hit clickable' : 'edge-hit',
+            class: (edgeClickable ? 'edge-hit clickable' : 'edge-hit') + simEdgeClass,
             cursor: edgeClickable ? 'pointer' : 'default'
           });
           if (edgeClickable) {
-            const edgeTitle = [edge.branchLabel, edge.eventName].filter(Boolean).join(' • ') ||
-                              (dstNode && dstNode.kind !== 'DECISION_DIAMOND' ? `→ ${dstNode.label}` : 'Saga transition');
+            const skippedSummary = (edge.skippedQueries && edge.skippedQueries.length)
+              ? ` (skips ${edge.skippedQueries.join(', ')})`
+              : '';
+            const edgeTitle = isFailDrop ? `${edge.branchLabel} • ${edge.eventName}` :
+                              isEdgeRollback ? (dstNode ? `→ ${dstNode.label}${skippedSummary}` : 'Rollback transition') :
+                              ([edge.branchLabel, edge.eventName].filter(Boolean).join(' • ') ||
+                               (dstNode && dstNode.kind !== 'DECISION_DIAMOND' ? `→ ${dstNode.label}` : 'Saga transition'));
             edgeGroup.addEventListener('click', () => navigateTo(edge.filePath, edge.lineNumber));
             bindClickableHover(edgeGroup, {
-              tag: isRollback ? (srcNode?.kind === 'QUERY_EXECUTOR' ? 'PRUNED' : 'ROLLBACK') : (edge.branchLabel ? 'BRANCH' : 'TRANSITION'),
+              tag: isFailDrop ? 'FAILURE TRIGGER' :
+                   isPairGuide ? 'SELF REVERT' :
+                   isEdgeRollback ? (edge.isHookLink ? `${edge.hookPhase || 'HOOK'} STEP` : 'LIFO ROLLBACK') :
+                   (edge.branchLabel ? 'BRANCH' : 'TRANSITION'),
               title: edgeTitle,
               filePath: edge.filePath,
               lineNumber: edge.lineNumber,
@@ -2600,12 +3870,80 @@
             d,
             fill: 'none',
             stroke: strokeColor,
-            'stroke-width': isBranch ? 2 : 1.6,
+            'stroke-width': isFailDrop ? 2.4 : (isBranch ? 2 : 1.7),
             'stroke-dasharray': dash,
             'marker-end': markerEnd
           }));
 
-          if (!isRollback) {
+          if (isFailDrop) {
+            const bTxt = edge.branchLabel || '⚡ ON FAIL';
+            const bw = Math.max(76, bTxt.length * 6.4 + 14);
+            edgeGroup.appendChild(svgEl('rect', {
+              class: 'edge-pill',
+              x: labelX - bw / 2,
+              y: labelY - 19,
+              width: bw,
+              height: 18,
+              rx: 6,
+              fill: c.errBg,
+              stroke: c.err,
+              'stroke-width': 1.2
+            }));
+            edgeGroup.appendChild(svgEl('text', {
+              x: labelX,
+              y: labelY - 6,
+              'text-anchor': 'middle',
+              fill: c.err,
+              'font-size': 9.5,
+              'font-weight': 700,
+              'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+            }, bTxt));
+            if (edge.eventName) {
+              const ew = Math.max(96, edge.eventName.length * 6.0 + 14);
+              edgeGroup.appendChild(svgEl('rect', {
+                class: 'edge-pill',
+                x: labelX - ew / 2,
+                y: labelY + 2,
+                width: ew,
+                height: 17,
+                rx: 8.5,
+                fill: c.surface,
+                stroke: c.post,
+                'stroke-width': 1
+              }));
+              edgeGroup.appendChild(svgEl('text', {
+                x: labelX,
+                y: labelY + 14,
+                'text-anchor': 'middle',
+                fill: c.post,
+                'font-size': 9.5,
+                'font-weight': 700,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, edge.eventName));
+            }
+          } else if (isPairGuide) {
+            const sw = 88;
+            edgeGroup.appendChild(svgEl('rect', {
+              class: 'edge-pill',
+              x: labelX - sw / 2,
+              y: labelY - 9,
+              width: sw,
+              height: 18,
+              rx: 9,
+              fill: c.surface2,
+              stroke: c.post,
+              'stroke-width': 1
+            }));
+            edgeGroup.appendChild(svgEl('text', {
+              x: labelX,
+              y: labelY + 3,
+              'text-anchor': 'middle',
+              fill: c.post,
+              'font-size': 9.5,
+              'font-weight': 700,
+              'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+            }, edge.eventName || '⚡ self-revert'));
+          } else if (!isEdgeRollback) {
             const modeTag = edge.executionMode === 'ASYNC_PAUSED' ? 'ASYNC • PAUSE' :
                             edge.executionMode === 'SYNC_PAUSED' ? 'PAUSE' : '';
             const evLabel = [edge.eventName, modeTag].filter(Boolean).join(' • ');
@@ -2659,46 +3997,111 @@
               }, evLabel.length > 30 ? evLabel.slice(0, 27) + '...' : evLabel));
             }
           } else {
-            const revertTag = srcNode?.kind === 'QUERY_EXECUTOR' ? 'SKIP (PRUNED)' : 'LIFO REVERT';
-            const rw = revertTag.length * 6.3 + 14;
-            edgeGroup.appendChild(svgEl('rect', {
-              class: 'edge-pill',
-              x: labelX - rw / 2,
-              y: labelY - 9,
-              width: rw,
-              height: 18,
-              rx: 9,
-              fill: c.surface,
-              stroke: srcNode?.kind === 'QUERY_EXECUTOR' ? c.border : c.post,
-              'stroke-width': 1
-            }));
-            edgeGroup.appendChild(svgEl('text', {
-              x: labelX,
-              y: labelY + 3,
-              'text-anchor': 'middle',
-              fill: srcNode?.kind === 'QUERY_EXECUTOR' ? c.muted : c.post,
-              'font-size': 9.5,
-              'font-weight': 600,
-              'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-            }, revertTag));
+            let yOffset = 0;
+            if (Array.isArray(edge.skipAnchors) && edge.skipAnchors.length > 0) {
+              edge.skipAnchors.forEach(anchor => {
+                const skipText = anchor.text;
+                const sw = Math.min(200, Math.max(60, skipText.length * 6.2 + 14));
+                edgeGroup.appendChild(svgEl('rect', {
+                  class: 'edge-pill skip-query-pill',
+                  'data-skip-query': anchor.qName,
+                  x: anchor.x - sw / 2,
+                  y: anchor.y - 9,
+                  width: sw,
+                  height: 18,
+                  rx: 6,
+                  fill: c.surface2,
+                  stroke: c.qry,
+                  'stroke-width': 1
+                }));
+                edgeGroup.appendChild(svgEl('text', {
+                  x: anchor.x,
+                  y: anchor.y + 3,
+                  'text-anchor': 'middle',
+                  fill: c.qry,
+                  'font-size': 9.5,
+                  'font-weight': 700,
+                  'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+                }, skipText));
+              });
+            } else if (edge.branchLabel) {
+              const skipText = edge.branchLabel.length > 28 ? edge.branchLabel.slice(0, 25) + '...' : edge.branchLabel;
+              const sw = Math.min(200, Math.max(60, skipText.length * 6.2 + 14));
+              edgeGroup.appendChild(svgEl('rect', {
+                class: 'edge-pill skip-query-pill',
+                x: labelX - sw / 2,
+                y: labelY - 19,
+                width: sw,
+                height: 18,
+                rx: 6,
+                fill: c.surface2,
+                stroke: c.qry,
+                'stroke-width': 1
+              }));
+              edgeGroup.appendChild(svgEl('text', {
+                x: labelX,
+                y: labelY - 6,
+                'text-anchor': 'middle',
+                fill: c.qry,
+                'font-size': 9.5,
+                'font-weight': 700,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, skipText));
+              yOffset = 12;
+            }
+            if (edge.eventName) {
+              const rw = Math.max(76, edge.eventName.length * 6.0 + 14);
+              edgeGroup.appendChild(svgEl('rect', {
+                class: 'edge-pill',
+                x: labelX - rw / 2,
+                y: labelY - 9 + yOffset,
+                width: rw,
+                height: 17,
+                rx: 8.5,
+                fill: c.surface,
+                stroke: c.post,
+                'stroke-width': 1
+              }));
+              edgeGroup.appendChild(svgEl('text', {
+                x: labelX,
+                y: labelY + 3 + yOffset,
+                'text-anchor': 'middle',
+                fill: c.post,
+                'font-size': 9.5,
+                'font-weight': 600,
+                'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+              }, edge.eventName));
+            }
           }
 
           edgesLayer.appendChild(edgeGroup);
         });
 
-        // Render compact content-fitted nodes (including Condition Diamonds)
-        expanded.nodes.forEach(node => {
+        // Render compact content-fitted nodes (including Condition Diamonds & Dual-Lane Nodes)
+        renderNodes.forEach(node => {
           const pos = positions.get(node.id);
           if (!pos) return;
+
+          const nodeIsRevert = isRollback || node.lane === 'REVERT' || node.isRollbackMode || node.kind === 'ROLLBACK_PRE' || node.kind === 'ROLLBACK_POST';
+          let simNodeClass = '';
+          if (simState) {
+            if (node.id === simState.failedCmdId) {
+              simNodeClass = ' sim-failed';
+            } else if (nodeIsRevert) {
+              simNodeClass = simState.activeRevertNodeIds.has(node.id) ? ' sim-active-revert' : ' sim-dim';
+            } else {
+              simNodeClass = simState.activeFwdNodeIds.has(node.id) ? '' : ' sim-dim';
+            }
+          }
 
           const nodeClickable = Boolean(node.filePath);
           const baseClass = node.kind === 'DECISION_DIAMOND' ? 'node-card diamond' : 'node-card';
           const group = svgEl('g', {
-            class: nodeClickable ? `${baseClass} clickable` : baseClass,
+            class: (nodeClickable ? `${baseClass} clickable` : baseClass) + simNodeClass,
             'data-node-id': node.id,
             cursor: nodeClickable ? 'pointer' : 'default',
             transform: `translate(${pos.x}, ${pos.y})`,
-            opacity: (isRollback && node.kind === 'QUERY_EXECUTOR') ? '0.48' : '1'
+            opacity: '1'
           });
           state.nodeElements.set(node.id, group);
 
@@ -2746,26 +4149,30 @@
 
           if (node.kind === 'TERMINAL_COMPLETED') {
             const rx = Math.min(20, Math.round(pos.h / 2));
+            const termColor = node.isRevertedTerminal ? c.post : c.accent;
+            const termText = node.isRevertedTerminal ? '↺  REVERTED' : '✓  COMPLETED';
             group.appendChild(svgEl('rect', {
               class: 'card-bg',
               x: 0, y: 0, width: pos.w, height: pos.h, rx,
               fill: c.surface,
-              stroke: c.accent,
+              stroke: termColor,
               'stroke-width': 1.5
             }));
             group.appendChild(svgEl('text', {
               x: pos.w / 2, y: pos.h / 2 + 4,
               'text-anchor': 'middle',
-              fill: c.accent,
+              fill: termColor,
               'font-size': 11.5,
               'font-weight': 700
-            }, '✓  COMPLETED'));
+            }, termText));
             nodesLayer.appendChild(group);
             return;
           }
 
           const accentColor = node.kind === 'START_ENTRY' ? c.start :
-                              node.kind === 'COMMAND_EXECUTOR' ? c.cmd : c.qry;
+                              node.kind === 'COMMAND_EXECUTOR' ? c.cmd :
+                              node.kind === 'ROLLBACK_PRE' ? c.pre :
+                              node.kind === 'ROLLBACK_POST' ? c.post : c.qry;
 
           group.appendChild(svgEl('rect', {
             class: 'card-bg',
@@ -2777,8 +4184,8 @@
 
           appendNodeTypeIcon(group, node.kind, 10, 7, accentColor);
 
-          const kindBadge = nodeKindBadge(node, false);
-          const badgeText = pos.badge || nodeKindBadge(node, isRollback);
+          const kindBadge = nodeKindBadge(node, nodeIsRevert);
+          const badgeText = pos.badge || kindBadge;
           group.appendChild(svgEl('text', {
             x: 30, y: 18,
             fill: accentColor,
@@ -2787,18 +4194,65 @@
             'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
           }, badgeText));
 
+          const hoverTag = nodeIsRevert
+            ? (node.kind === 'ROLLBACK_PRE' ? 'PRE HOOK (doRevert)' :
+               node.kind === 'ROLLBACK_POST' ? 'POST HOOK (doRevert)' : 'COMMAND (doRevert)')
+            : kindBadge;
           const cardMeta = nodeClickable ? {
-            tag: kindBadge,
+            tag: hoverTag,
             title: node.label,
             filePath: node.filePath,
             lineNumber: node.lineNumber,
             color: accentColor
           } : null;
 
+          // In Unified Saga mode, add interactive "⚡ Fail" trigger chip on Forward CommandExecutors
+          const showFailTrigger = isUnified && node.lane === 'FORWARD' && node.kind === 'COMMAND_EXECUTOR';
+          const isSimTarget = simState && simState.failedCmdId === node.id;
+
           if (nodeClickable) {
-            appendOpenHint(group, pos.w - 52, 4, accentColor, false);
+            appendOpenHint(group, showFailTrigger ? (pos.w - 94) : (pos.w - 52), 4, accentColor, false);
             group.addEventListener('click', () => navigateTo(node.filePath, node.lineNumber));
             bindClickableHover(group, cardMeta);
+          }
+
+          if (showFailTrigger) {
+            const fChip = svgEl('g', {
+              class: isSimTarget ? 'fail-trigger-chip active' : 'fail-trigger-chip',
+              cursor: 'pointer'
+            });
+            const fx = pos.w - 46;
+            const fy = 4;
+            const fw = 40;
+            fChip.appendChild(svgEl('rect', {
+              class: 'fail-bg',
+              x: fx, y: fy, width: fw, height: 16, rx: 4,
+              fill: isSimTarget ? c.errBg : c.surface2,
+              stroke: isSimTarget ? c.err : c.border,
+              'stroke-width': 1
+            }));
+            fChip.appendChild(svgEl('text', {
+              x: fx + fw / 2,
+              y: fy + 11.5,
+              'text-anchor': 'middle',
+              fill: isSimTarget ? c.err : c.post,
+              'font-size': 9,
+              'font-weight': 700,
+              'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+            }, isSimTarget ? '✕ Fail' : '⚡ Fail'));
+            fChip.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              state.simulatedFailId = (state.simulatedFailId === node.id) ? null : node.id;
+              renderGraph();
+            });
+            bindClickableHover(fChip, {
+              tag: 'FAILURE SIMULATOR',
+              title: isSimTarget ? `Reset simulation for ${node.label}` : `Simulate failure at ${node.label}`,
+              filePath: node.filePath,
+              lineNumber: node.lineNumber,
+              color: c.err
+            }, cardMeta);
+            group.appendChild(fChip);
           }
 
           const title = pos.title || (node.label.length > 26 ? node.label.slice(0, 23) + '...' : node.label);
@@ -2940,8 +4394,10 @@
         const docClone = document.documentElement.cloneNode(true);
         docClone.querySelectorAll('#embeddedFlowPayload').forEach(el => el.remove());
 
+        const lanesClone = docClone.querySelector('#lanesLayer');
         const edgesClone = docClone.querySelector('#edgesLayer');
         const nodesClone = docClone.querySelector('#nodesLayer');
+        if (lanesClone) lanesClone.innerHTML = '';
         if (edgesClone) edgesClone.innerHTML = '';
         if (nodesClone) nodesClone.innerHTML = '';
 
@@ -2976,6 +4432,7 @@
         const payload = {
           isLightTheme: document.body.classList.contains('light'),
           mode: state.mode,
+          simulatedFailId: state.simulatedFailId,
           graph: g
         };
         const safeJson = JSON.stringify(payload).replace(/<\//g, '<\\/');
@@ -3004,10 +4461,12 @@
         } else {
           applyTheme(document.body.classList.contains('light'));
         }
-        if (payload && (payload.mode === 'forward' || payload.mode === 'rollback')) {
+        if (payload && (payload.mode === 'unified' || payload.mode === 'forward' || payload.mode === 'rollback')) {
           state.mode = payload.mode;
-          document.getElementById('btnForward').classList.toggle('active', state.mode === 'forward');
-          document.getElementById('btnRollback').classList.toggle('active', state.mode === 'rollback');
+        }
+        syncModeButtons();
+        if (payload && payload.simulatedFailId !== undefined) {
+          state.simulatedFailId = payload.simulatedFailId || null;
         }
         state.graph = payload ? payload.graph : null;
         renderGraph();
@@ -3061,7 +4520,7 @@
           if (isPanning) return 'grabbing';
           if (!target || typeof target.closest !== 'function') return 'default';
           if (target.closest('.btn:disabled, .executor-icon-btn:disabled, .executor-search-input:disabled, .executor-combo-wrap.disabled')) return 'wait';
-          if (target.closest('.btn:not(:disabled), .executor-icon-btn:not(:disabled), .executor-option, .error-card.clickable, .node-card.clickable, .hook-chip.clickable, .edge-hit.clickable')) {
+          if (target.closest('.btn:not(:disabled), .fail-trigger-chip, .executor-icon-btn:not(:disabled), .executor-option, .error-card.clickable, .node-card.clickable, .hook-chip.clickable, .edge-hit.clickable')) {
             return 'pointer';
           }
           return 'default';

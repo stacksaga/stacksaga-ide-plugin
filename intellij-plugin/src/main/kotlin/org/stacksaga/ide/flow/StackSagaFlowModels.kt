@@ -22,9 +22,11 @@ data class HookChainItem(
     val className: String,
     val qualifiedName: String,
     val category: ExecutorCategory,
+    val runtime: ExecutionRuntime? = null,
     val executeFor: String?,
     val filePath: String?,
-    val lineNumber: Int
+    val lineNumber: Int,
+    val revertLineNumber: Int? = null
 )
 
 data class FlowNode(
@@ -37,6 +39,9 @@ data class FlowNode(
     val beanName: String?,
     val filePath: String?,
     val lineNumber: Int,
+    val revertFilePath: String? = null,
+    val revertLineNumber: Int? = null,
+    val compensateOnSelfFailure: Boolean = false,
     val preHooks: List<HookChainItem> = emptyList(),
     val postHooks: List<HookChainItem> = emptyList()
 )

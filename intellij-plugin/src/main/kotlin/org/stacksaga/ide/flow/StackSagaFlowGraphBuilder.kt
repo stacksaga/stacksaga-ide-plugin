@@ -129,6 +129,12 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
             } else {
                 emptyList()
             }
+            val doRevertMethod = if (match.category == ExecutorCategory.COMMAND) {
+                execClass.findMethodsByName("doRevert", false).firstOrNull()
+            } else {
+                null
+            }
+            val (revPath, revLine) = if (doRevertMethod != null) locationOf(doRevertMethod) else (null to null)
 
             nodes[execId] = FlowNode(
                 id = execId,
@@ -140,6 +146,9 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                 beanName = beanName,
                 filePath = execPath,
                 lineNumber = execLine,
+                revertFilePath = revPath,
+                revertLineNumber = revLine,
+                compensateOnSelfFailure = match.category == ExecutorCategory.COMMAND && hasCompensateThisStepEnabled(execClass),
                 preHooks = preHooks,
                 postHooks = postHooks
             )
@@ -445,23 +454,36 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
 
             val execAnn = AnnotationUtil.findAnnotation(currentClass, StackSagaConstants.SAGA_EXECUTOR_ANN)
             val executeFor = execAnn?.let { AnnotationUtil.getStringAttributeValue(it, "executeFor") }
+            val hookMatch = StackSagaPsiHelper.resolveExecutorInterface(currentClass)
             val (path, line) = locationOf(currentClass)
+            val hookRevertMethod = currentClass.findMethodsByName("doRevert", false).firstOrNull()
+            val revertLine = hookRevertMethod?.let { locationOf(it).second }
             result += HookChainItem(
                 id = "${category.name}:$qName",
                 className = currentClass.name ?: qName,
                 qualifiedName = qName,
                 category = category,
+                runtime = hookMatch?.runtime,
                 executeFor = executeFor,
                 filePath = path,
-                lineNumber = line
+                lineNumber = line,
+                revertLineNumber = revertLine
             )
 
-            val hookRevert = currentClass.findMethodsByName("doRevert", false).firstOrNull()?.body ?: break
+            val hookRevert = hookRevertMethod?.body ?: break
             val nextCall = PsiTreeUtil.findChildrenOfType(hookRevert, PsiMethodCallExpression::class.java)
                 .firstOrNull { it.methodExpression.referenceName == nextMethodName } ?: break
             currentClass = StackSagaPsiHelper.resolveClassLiteralArgument(nextCall) ?: break
         }
         return result
+    }
+
+    private fun hasCompensateThisStepEnabled(execClass: PsiClass): Boolean {
+        val doProcessBody = execClass.findMethodsByName("doProcess", false).firstOrNull()?.body ?: return false
+        return PsiTreeUtil.findChildrenOfType(doProcessBody, PsiMethodCallExpression::class.java).any { call ->
+            call.methodExpression.referenceName == "compensateThisStep" &&
+                call.argumentList.expressions.firstOrNull()?.text?.trim() == "true"
+        }
     }
 
     private fun executorNodeId(psiClass: PsiClass): String =

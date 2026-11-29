@@ -23,11 +23,31 @@ class StackSagaFlowSafetyInspection : AbstractBaseJavaLocalInspectionTool() {
 
             override fun visitReturnStatement(statement: PsiReturnStatement) {
                 val returnValue = statement.returnValue
-                val isNull = returnValue == null || (returnValue is PsiLiteralExpression && returnValue.value == null)
+                val isExplicitNullLiteral = returnValue is PsiLiteralExpression && returnValue.value == null
+                val isNull = returnValue == null || isExplicitNullLiteral
                 if (!isNull) return
 
                 val enclosingOwner = PsiTreeUtil.getParentOfType(statement, PsiLambdaExpression::class.java, PsiClass::class.java, PsiMethod::class.java)
-                val method = enclosingOwner as? PsiMethod ?: return
+                val method = when (enclosingOwner) {
+                    is PsiMethod -> enclosingOwner
+                    is PsiLambdaExpression -> {
+                        if (!isExplicitNullLiteral || PsiTreeUtil.getParentOfType(statement, PsiAnonymousClass::class.java) != null) return
+                        PsiTreeUtil.getParentOfType(enclosingOwner, PsiMethod::class.java) ?: return
+                    }
+                    else -> return
+                }
+                checkNullReturnInMethod(statement, method, holder)
+            }
+
+            override fun visitLambdaExpression(expression: PsiLambdaExpression) {
+                val lit = expression.body as? PsiLiteralExpression ?: return
+                if (lit.value != null) return
+                if (PsiTreeUtil.getParentOfType(expression, PsiAnonymousClass::class.java) != null) return
+                val method = PsiTreeUtil.getParentOfType(expression, PsiMethod::class.java) ?: return
+                checkNullReturnInMethod(lit, method, holder)
+            }
+
+            private fun checkNullReturnInMethod(anchor: PsiElement, method: PsiMethod, holder: ProblemsHolder) {
                 val containingClass = method.containingClass ?: return
                 val match = StackSagaPsiHelper.resolveExecutorInterface(containingClass) ?: return
 
@@ -35,21 +55,21 @@ class StackSagaFlowSafetyInspection : AbstractBaseJavaLocalInspectionTool() {
                     (match.category == ExecutorCategory.COMMAND || match.category == ExecutorCategory.QUERY)
                 ) {
                     holder.registerProblem(
-                        statement,
+                        anchor,
                         "doProcess() must not return null; return a ProcessStepManager transition",
                         ProblemHighlightType.GENERIC_ERROR
                     )
                 } else if (method.name == "doRevert" &&
-                    (match.category == ExecutorCategory.PRE || match.category == ExecutorCategory.POST)
+                    (match.category == ExecutorCategory.COMMAND ||
+                        match.category == ExecutorCategory.PRE ||
+                        match.category == ExecutorCategory.POST) &&
+                    method.returnType != PsiTypes.voidType()
                 ) {
-                    val retQName = PsiUtil.resolveClassInClassTypeOnly(method.returnType)?.qualifiedName
-                    if (retQName?.startsWith("org.stacksaga.api.step.") == true) {
-                        holder.registerProblem(
-                            statement,
-                            "doRevert() must not return null when returning a StepManager",
-                            ProblemHighlightType.GENERIC_ERROR
-                        )
-                    }
+                    holder.registerProblem(
+                        anchor,
+                        "doRevert() must not return null; return a StepManager transition",
+                        ProblemHighlightType.GENERIC_ERROR
+                    )
                 }
             }
 
@@ -74,7 +94,7 @@ class StackSagaFlowSafetyInspection : AbstractBaseJavaLocalInspectionTool() {
         if (expression.methodExpression.referenceName != "success") return
         val resolvedMethod = expression.resolveMethod() ?: return
         val containingQName = resolvedMethod.containingClass?.qualifiedName ?: return
-        if (!containingQName.startsWith("org.stacksaga.api.step.")) return
+        if (!StackSagaConstants.isStepManagerApiClass(containingQName)) return
 
         val firstArg = expression.argumentList.expressions.firstOrNull() as? PsiLiteralExpression ?: return
         val eventName = firstArg.value as? String ?: return
@@ -125,7 +145,7 @@ class StackSagaFlowSafetyInspection : AbstractBaseJavaLocalInspectionTool() {
             val callName = call?.methodExpression?.referenceName
             if (callName == "invoker" || callName == "reactiveInvoker") {
                 val containingQName = call.resolveMethod()?.containingClass?.qualifiedName
-                if (containingQName?.startsWith("org.stacksaga.api.step.") == true) {
+                if (StackSagaConstants.isStepManagerApiClass(containingQName)) {
                     return "$callName(...) closure"
                 }
             }

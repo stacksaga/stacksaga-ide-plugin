@@ -99,7 +99,7 @@ class StackSagaInspectionsTest : LightJavaCodeInsightFixtureTestCase() {
             @SagaExecutor(executeFor = "pay", value = <error descr="Executor bean name 'bad-name!' is invalid; must match ^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$">"bad-name!"</error>)
             public class BadCommandExecutor implements CommandExecutor<OrderDomainEntity> {
                 @StartPreExecutor(<error descr="WrongHostPreExecutor must implement PreExecutor<BadCommandExecutor's DomainEntity, BadCommandExecutor> (SS_0017)">WrongHostPreExecutor.class</error>)
-                public Object doRevert(Object ctx, Object mgr) { return null; }
+                public Object doRevert(Object ctx, Object mgr) { return mgr; }
             }
             """.trimIndent()
         )
@@ -159,6 +159,9 @@ class StackSagaInspectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
                 public Object doRevert(OrderDomainEntity de, Object mgr) {
                     <error descr="DomainEntity state is read-only and must not be mutated inside doRevert()">de.setStatus("MUTATED_IN_REVERT")</error>;
+                    if (mgr == null) {
+                        <error descr="doRevert() must not return null; return a StepManager transition">return null;</error>
+                    }
                     throw <error descr="NonRetryableExecutorException is forbidden in rollback (doRevert); use RetryableExecutorException or tolerate via revertHintStore">new NonRetryableExecutorException()</error>;
                 }
             }

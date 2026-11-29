@@ -99,7 +99,7 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
 
                 @StartPreExecutor(AcquireTokenPreExecutor.class)
                 @StartPostExecutor(SendMailPostExecutor.class)
-                public Object doRevert(Object ctx, Object mgr) { return null; }
+                public Object doRevert(Object ctx, Object mgr) { return mgr; }
             }
             """.trimIndent()
         )
@@ -173,10 +173,17 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(listOf("AcquireTokenPreExecutor"), paymentNode.preHooks.map { it.className })
         assertEquals(listOf(ExecutorCategory.PRE), paymentNode.preHooks.map { it.category })
         assertEquals(listOf("SendMailPostExecutor"), paymentNode.postHooks.map { it.className })
+        assertNotNull("doRevert file path should be recorded on CommandExecutor node", paymentNode.revertFilePath)
+        assertNotNull("doRevert line number should be recorded on CommandExecutor node", paymentNode.revertLineNumber)
+        assertTrue(
+            "doRevert line should point inside MakePaymentCommandExecutor",
+            paymentNode.revertLineNumber!! > paymentNode.lineNumber
+        )
 
         val json = StackSagaFlowJson.toJson(graph)
         assertTrue(json.contains("\"conditionLabel\":\"de.getAmount() > 1000\""))
         assertTrue(json.contains("\"conditionLabel\":\"else\""))
+        assertTrue(json.contains("\"revertLineNumber\":${paymentNode.revertLineNumber}"))
     }
 
     fun testBuildsFlowGraphWithSwitchCaseConditions() {
@@ -313,6 +320,175 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue("ToolWindow model should carry errorCount >= 3", scanned.errorCount >= 3)
     }
 
+    fun testDetectsCompensateThisStepOnSelfFailure() {
+        val domainClass = myFixture.addClass(
+            """
+            package com.example.comp;
+            import org.stacksaga.api.DomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntityVersion;
+
+            @SagaDomainEntity(
+                name = "CompDomain",
+                version = @SagaDomainEntityVersion(major = 1, minor = 0, patch = 0)
+            )
+            public class CompDomain extends DomainEntity {
+                public boolean shouldFailSelf() { return false; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.comp;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+            import org.stacksaga.exception.execution.NonRetryableExecutorException;
+
+            @SagaExecutor(executeFor = "payment-service", value = "selfCompExec")
+            public class SelfCompCommandExecutor implements CommandExecutor<CompDomain> {
+                public ProcessStepManager<CompDomain> doProcess(CompDomain de, ProcessStepManager<CompDomain> stepManager) {
+                    if (de.shouldFailSelf()) {
+                        throw NonRetryableExecutorException.buildWith(new RuntimeException("fail"))
+                            .compensateThisStep(true)
+                            .build();
+                    }
+                    return stepManager.success("PAID").asSync().noPause().complete();
+                }
+
+                public Object doRevert(Object ctx, Object mgr) { return mgr; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.comp;
+            import org.stacksaga.core.SagaTemplate;
+
+            public class CompController {
+                private SagaTemplate<CompDomain> sagaTemplate;
+                public void start() {
+                    sagaTemplate.init(() -> new CompDomain()).configure(c -> c).startWith(SelfCompCommandExecutor.class).fireAndForget().execute();
+                }
+            }
+            """.trimIndent()
+        )
+
+        val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+        val selfCompNode = graph.nodes.first { it.label == "SelfCompCommandExecutor" }
+        assertTrue("Expected compensateOnSelfFailure = true", selfCompNode.compensateOnSelfFailure)
+        val json = StackSagaFlowJson.toJson(graph)
+        assertTrue(json.contains("\"compensateOnSelfFailure\":true"))
+    }
+
+    fun testBlocksFlowGraphOnInvalidDoRevertCases() {
+        val domainClass = myFixture.addClass(
+            """
+            package com.example.revbroken;
+            import org.stacksaga.api.DomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntityVersion;
+
+            @SagaDomainEntity(
+                name = "RevBrokenDomain",
+                version = @SagaDomainEntityVersion(major = 1, minor = 0, patch = 0)
+            )
+            public class RevBrokenDomain extends DomainEntity {}
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.revbroken;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.annotation.StartPreExecutor;
+            import org.stacksaga.api.ProcessStepManager;
+            import org.stacksaga.api.RevertStepManager;
+            import org.stacksaga.api.executor.CommandExecutor;
+
+            @SagaExecutor(executeFor = "pay-service", value = "nullRevertCmd")
+            public class NullRevertCommandExecutor implements CommandExecutor<RevBrokenDomain> {
+                public ProcessStepManager<RevBrokenDomain> doProcess(RevBrokenDomain de, ProcessStepManager<RevBrokenDomain> stepManager) {
+                    return stepManager.success("PAID").asSync().noPause().complete();
+                }
+
+                @StartPreExecutor(BrokenHookPreExecutor.class)
+                public RevertStepManager doRevert(Object ctx, RevertStepManager stepManager) {
+                    if (ctx != null) {
+                        return null;
+                    }
+                    return stepManager.success("bad event!").asSync().noPause().resumeToNextDefaultExecutor();
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.revbroken;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.ProcessStepManager;
+            import org.stacksaga.api.RevertStepManager;
+            import org.stacksaga.api.executor.ReactiveCommandExecutor;
+            import reactor.core.publisher.Mono;
+
+            @SagaExecutor(executeFor = "inv-service", value = "noTransitionReactiveCmd")
+            public class NoTransitionReactiveCommandExecutor implements ReactiveCommandExecutor<RevBrokenDomain> {
+                public Mono<ProcessStepManager<RevBrokenDomain>> doProcess(RevBrokenDomain de, ProcessStepManager<RevBrokenDomain> stepManager) {
+                    return Mono.just(stepManager.success("RESERVED").asSync().noPause().toNextExecutor(NullRevertCommandExecutor.class));
+                }
+
+                public Mono<RevertStepManager> doRevert(Object ctx, RevertStepManager stepManager) {
+                    return Mono.empty();
+                }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.revbroken;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.PreStepManager;
+            import org.stacksaga.api.executor.PreExecutor;
+            import org.stacksaga.exception.execution.NonRetryableExecutorException;
+
+            @SagaExecutor(executeFor = "auth-service", value = "brokenPreHook")
+            public class BrokenHookPreExecutor implements PreExecutor<RevBrokenDomain, NullRevertCommandExecutor> {
+                public PreStepManager<RevBrokenDomain, NullRevertCommandExecutor> doRevert(Object ctx, PreStepManager<RevBrokenDomain, NullRevertCommandExecutor> stepManager) {
+                    if (ctx == null) {
+                        throw NonRetryableExecutorException.buildWith(new RuntimeException("nope")).build();
+                    }
+                    return null;
+                }
+            }
+            """.trimIndent()
+        )
+
+        val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+        assertTrue("Graph nodes must be blocked when doRevert has validation errors", graph.nodes.isEmpty())
+        assertTrue("Graph edges must be blocked when doRevert has validation errors", graph.edges.isEmpty())
+
+        val codesByComponent = graph.validationIssues
+            .filter { it.severity == ValidationSeverity.ERROR }
+            .groupBy({ it.componentName }, { it.code })
+
+        assertTrue(
+            "Expected NULL_RETURN_IN_DOREVERT and INVALID_EVENT_NAME on NullRevertCommandExecutor, got $codesByComponent",
+            codesByComponent["NullRevertCommandExecutor"].orEmpty().containsAll(listOf("NULL_RETURN_IN_DOREVERT", "INVALID_EVENT_NAME"))
+        )
+        assertTrue(
+            "Expected NO_TRANSITION_IN_DOREVERT on NoTransitionReactiveCommandExecutor, got $codesByComponent",
+            codesByComponent["NoTransitionReactiveCommandExecutor"].orEmpty().contains("NO_TRANSITION_IN_DOREVERT")
+        )
+        assertTrue(
+            "Expected NULL_RETURN_IN_DOREVERT and NON_RETRYABLE_IN_REVERT on BrokenHookPreExecutor, got $codesByComponent",
+            codesByComponent["BrokenHookPreExecutor"].orEmpty().containsAll(listOf("NULL_RETURN_IN_DOREVERT", "NON_RETRYABLE_IN_REVERT"))
+        )
+    }
+
     private fun addStackSagaApiStubs() {
         myFixture.addClass("package org.stacksaga.api; public abstract class DomainEntity {}")
         myFixture.addClass("package org.stacksaga.annotation; public @interface SagaDomainEntityVersion { int major(); int minor(); int patch(); }")
@@ -322,9 +498,62 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addClass("package org.stacksaga.annotation; public @interface StartPostExecutor { Class<?> value(); }")
         myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface SagaExecutor<DE extends DomainEntity> {}")
         myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface CommandExecutor<DE extends DomainEntity> extends SagaExecutor<DE> {}")
+        myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface ReactiveCommandExecutor<DE extends DomainEntity> extends SagaExecutor<DE> {}")
         myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface QueryExecutor<DE extends DomainEntity> extends SagaExecutor<DE> {}")
         myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface PreExecutor<DE extends DomainEntity, E> extends SagaExecutor<DE> {}")
         myFixture.addClass("package org.stacksaga.api.executor; import org.stacksaga.api.DomainEntity; public interface PostExecutor<DE extends DomainEntity, E> extends SagaExecutor<DE> {}")
+        myFixture.addClass("package reactor.core.publisher; public class Mono<T> { public static <T> Mono<T> just(T v) { return new Mono<>(); } public static <T> Mono<T> empty() { return new Mono<>(); } }")
+        myFixture.addClass(
+            """
+            package org.stacksaga.api;
+            public interface ProcessStepManager<DE extends DomainEntity> {
+                ExecutionModeStage<DE> success(String event);
+                interface ExecutionModeStage<DE extends DomainEntity> { LifecycleStage<DE> asSync(); }
+                interface LifecycleStage<DE extends DomainEntity> { RoutingStage<DE> noPause(); }
+                interface RoutingStage<DE extends DomainEntity> {
+                    ProcessStepManager<DE> toNextExecutor(Class<?> next);
+                    ProcessStepManager<DE> complete();
+                }
+            }
+            """.trimIndent()
+        )
+        myFixture.addClass(
+            """
+            package org.stacksaga.api;
+            public interface RevertStepManager {
+                ExecutionModeStage success(String event);
+                interface ExecutionModeStage { LifecycleStage asSync(); }
+                interface LifecycleStage { RoutingStage noPause(); }
+                interface RoutingStage { RevertStepManager resumeToNextDefaultExecutor(); }
+            }
+            """.trimIndent()
+        )
+        myFixture.addClass(
+            """
+            package org.stacksaga.api;
+            public interface PreStepManager<DE extends DomainEntity, E> {
+                ExecutionModeStage<DE, E> success(String event);
+                interface ExecutionModeStage<DE extends DomainEntity, E> { LifecycleStage<DE, E> asSync(); }
+                interface LifecycleStage<DE extends DomainEntity, E> { RoutingStage<DE, E> noPause(); }
+                interface RoutingStage<DE extends DomainEntity, E> {
+                    PreStepManager<DE, E> toNextPreExecutor(Class<?> next);
+                    PreStepManager<DE, E> toNextDefaultExecutor();
+                }
+            }
+            """.trimIndent()
+        )
+        myFixture.addClass(
+            """
+            package org.stacksaga.exception.execution;
+            public class NonRetryableExecutorException extends RuntimeException {
+                public static Builder buildWith(Throwable cause) { return new Builder(); }
+                public static class Builder {
+                    public Builder compensateThisStep(boolean val) { return this; }
+                    public NonRetryableExecutorException build() { return new NonRetryableExecutorException(); }
+                }
+            }
+            """.trimIndent()
+        )
         myFixture.addClass(
             """
             package org.stacksaga.api.step;

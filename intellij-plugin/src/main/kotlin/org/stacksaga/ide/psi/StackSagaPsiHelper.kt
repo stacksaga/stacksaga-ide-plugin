@@ -220,11 +220,25 @@ object StackSagaPsiHelper {
         return hooks.toList()
     }
 
+    fun isStepManagerType(type: PsiType?): Boolean {
+        if (type == null) return false
+        val resolved = PsiUtil.resolveClassInClassTypeOnly(type) ?: return false
+        val qName = resolved.qualifiedName ?: return false
+        if (StackSagaConstants.isStepManagerApiClass(qName)) return true
+        if (qName == "reactor.core.publisher.Mono") {
+            val inner = (type as? PsiClassType)?.parameters?.firstOrNull() ?: return false
+            return isStepManagerType(inner)
+        }
+        return false
+    }
+
     val TRANSITION_METHOD_NAMES = setOf(
         "startWith",
         "toNextExecutor",
         "resumeToNextExecutor",
         "toNextPreExecutor",
-        "toNextPostExecutor"
+        "toNextPostExecutor",
+        "toNextBeforeExecutor",
+        "toNextAfterExecutor"
     )
 }

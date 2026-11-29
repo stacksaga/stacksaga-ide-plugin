@@ -30,12 +30,32 @@ class StackSagaDomainValidator(private val project: Project) {
             "complete",
             "resumeToComplete"
         )
+        private val REVERT_TERMINAL_METHODS = setOf(
+            "resumeToNextDefaultExecutor",
+            "toNextDefaultExecutor",
+            "toNextPreExecutor",
+            "toNextPostExecutor",
+            "toNextBeforeExecutor",
+            "toNextAfterExecutor",
+            "resumeToNextExecutor",
+            "complete",
+            "resumeToComplete"
+        )
+        private val HOOK_NEXT_METHODS = setOf(
+            "toNextPreExecutor",
+            "toNextPostExecutor",
+            "toNextBeforeExecutor",
+            "toNextAfterExecutor",
+            "resumeToNextExecutor"
+        )
         private val EXECUTOR_REF_METHODS = setOf(
             "startWith",
             "toNextExecutor",
             "resumeToNextExecutor",
             "toNextPreExecutor",
-            "toNextPostExecutor"
+            "toNextPostExecutor",
+            "toNextBeforeExecutor",
+            "toNextAfterExecutor"
         )
     }
 
@@ -93,7 +113,7 @@ class StackSagaDomainValidator(private val project: Project) {
                 validateCommandRevertAndHooks(execClass, execName, ::addIssue)
             }
             if (match.category == ExecutorCategory.PRE || match.category == ExecutorCategory.POST) {
-                validateSubExecutorRevert(execClass, execName, match.category, ::addIssue)
+                validateSubExecutorRevert(execClass, execName, match.category, domainQName, match.hostCommandClass, ::addIssue)
             }
         }
 
@@ -265,38 +285,20 @@ class StackSagaDomainValidator(private val project: Project) {
 
         collectUnresolvedCodeInMethod(doProcess, execName, addIssue)
 
-        // 1. Check direct return null statements in doProcess (including inside if/else/switch branches)
-        var hasNullReturn = false
-        for (ret in directReturnStatements(doProcess)) {
-            if (isNullReturn(ret)) {
-                hasNullReturn = true
-                addIssue(
-                    ValidationSeverity.ERROR,
-                    "NULL_RETURN_IN_DOPROCESS",
-                    "doProcess() in '$execName' must not return null; every branch must return a ProcessStepManager transition",
-                    execName,
-                    ret
-                )
-            }
-        }
+        // 1. Check return null statements in doProcess (including inside if/else/switch/reactive lambdas)
+        val hasNullReturn = collectNullReturns(
+            method = doProcess,
+            errorCode = "NULL_RETURN_IN_DOPROCESS",
+            message = "doProcess() in '$execName' must not return null; every branch must return a ProcessStepManager transition",
+            componentName = execName,
+            addIssue = addIssue
+        )
 
         // 2. Check .success("EVENT") names and transition target classes
         var transitionCount = 0
         for (call in PsiTreeUtil.findChildrenOfType(body, PsiMethodCallExpression::class.java)) {
+            checkStepSuccessEventName(call, execName, addIssue)
             val methodName = call.methodExpression.referenceName ?: continue
-            if (methodName == "success" && isStepApiCall(call)) {
-                val firstArg = call.argumentList.expressions.firstOrNull() as? PsiLiteralExpression
-                val evName = firstArg?.value as? String
-                if (firstArg != null && evName != null && (evName.isBlank() || !StackSagaConstants.isValidEventName(evName))) {
-                    addIssue(
-                        ValidationSeverity.ERROR,
-                        "INVALID_EVENT_NAME",
-                        "Invalid event name '$evName' in '$execName'; must match ^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$",
-                        execName,
-                        firstArg
-                    )
-                }
-            }
             if (methodName in STEP_TERMINAL_METHODS && isStepApiCall(call)) {
                 transitionCount++
                 if (methodName == "toNextExecutor" || methodName == "resumeToNextExecutor") {
@@ -358,38 +360,9 @@ class StackSagaDomainValidator(private val project: Project) {
     ) {
         val hostQName = execClass.qualifiedName ?: return
         for (doRevert in execClass.findMethodsByName("doRevert", false)) {
-            collectUnresolvedCodeInMethod(doRevert, execName, addIssue)
-
             checkHookStartAnnotation(doRevert, StackSagaConstants.START_PRE_EXECUTOR_ANN, ExecutorCategory.PRE, execClass, execName, hostQName, addIssue)
             checkHookStartAnnotation(doRevert, StackSagaConstants.START_POST_EXECUTOR_ANN, ExecutorCategory.POST, execClass, execName, hostQName, addIssue)
-
-            val body = doRevert.body ?: continue
-            for (call in PsiTreeUtil.findChildrenOfType(body, PsiMethodCallExpression::class.java)) {
-                checkEntitySetterCall(call, "doRevert() in '$execName'", execName, addIssue)
-                if (call.methodExpression.referenceName == "buildWith" &&
-                    call.resolveMethod()?.containingClass?.qualifiedName == StackSagaConstants.NON_RETRYABLE_EXCEPTION
-                ) {
-                    addIssue(
-                        ValidationSeverity.ERROR,
-                        "NON_RETRYABLE_IN_REVERT",
-                        "NonRetryableExecutorException is forbidden inside doRevert() of '$execName'",
-                        execName,
-                        call
-                    )
-                }
-            }
-            for (throwStmt in PsiTreeUtil.findChildrenOfType(body, PsiThrowStatement::class.java)) {
-                val thrownClass = throwStmt.exception?.type?.let { PsiUtil.resolveClassInClassTypeOnly(it) } ?: continue
-                if (InheritanceUtil.isInheritor(thrownClass, StackSagaConstants.NON_RETRYABLE_EXCEPTION)) {
-                    addIssue(
-                        ValidationSeverity.ERROR,
-                        "NON_RETRYABLE_IN_REVERT",
-                        "NonRetryableExecutorException is forbidden inside doRevert() of '$execName'",
-                        execName,
-                        throwStmt.exception ?: throwStmt
-                    )
-                }
-            }
+            validateRevertMethodBody(doRevert, execName, expectedStepName = "RevertStepManager", hookCheck = null, addIssue = addIssue)
         }
     }
 
@@ -397,43 +370,119 @@ class StackSagaDomainValidator(private val project: Project) {
         hookClass: PsiClass,
         hookName: String,
         category: ExecutorCategory,
+        domainQName: String,
+        hostCommandClass: PsiClass?,
         addIssue: (ValidationSeverity, String, String, String, PsiElement) -> Unit
     ) {
-        val nextMethod = if (category == ExecutorCategory.PRE) "toNextPreExecutor" else "toNextPostExecutor"
+        val stepName = if (category == ExecutorCategory.PRE) "PreStepManager" else "PostStepManager"
         for (doRevert in hookClass.findMethodsByName("doRevert", false)) {
-            collectUnresolvedCodeInMethod(doRevert, hookName, addIssue)
+            validateRevertMethodBody(
+                doRevert = doRevert,
+                componentName = hookName,
+                expectedStepName = stepName,
+                hookCheck = Triple(category, domainQName, hostCommandClass),
+                addIssue = addIssue
+            )
+        }
+    }
 
-            val returnQName = PsiUtil.resolveClassInClassTypeOnly(doRevert.returnType)?.qualifiedName
-            if (returnQName?.startsWith("org.stacksaga.api.step.") == true) {
-                for (ret in directReturnStatements(doRevert)) {
-                    if (isNullReturn(ret)) {
-                        addIssue(
-                            ValidationSeverity.ERROR,
-                            "NULL_RETURN_IN_DOREVERT",
-                            "doRevert() in '$hookName' must not return null",
-                            hookName,
-                            ret
-                        )
-                    }
-                }
+    private fun validateRevertMethodBody(
+        doRevert: PsiMethod,
+        componentName: String,
+        expectedStepName: String,
+        hookCheck: Triple<ExecutorCategory, String, PsiClass?>?,
+        addIssue: (ValidationSeverity, String, String, String, PsiElement) -> Unit
+    ) {
+        collectUnresolvedCodeInMethod(doRevert, componentName, addIssue)
+
+        val hasNullReturn = collectNullReturns(
+            method = doRevert,
+            errorCode = "NULL_RETURN_IN_DOREVERT",
+            message = "doRevert() in '$componentName' must not return null; every branch must return a $expectedStepName transition",
+            componentName = componentName,
+            addIssue = addIssue
+        )
+
+        val body = doRevert.body ?: return
+        var transitionCount = 0
+        for (call in PsiTreeUtil.findChildrenOfType(body, PsiMethodCallExpression::class.java)) {
+            checkEntitySetterCall(call, "doRevert() in '$componentName'", componentName, addIssue)
+            checkStepSuccessEventName(call, componentName, addIssue)
+
+            val methodName = call.methodExpression.referenceName ?: continue
+            if (methodName == "buildWith" &&
+                call.resolveMethod()?.containingClass?.qualifiedName == StackSagaConstants.NON_RETRYABLE_EXCEPTION
+            ) {
+                addIssue(
+                    ValidationSeverity.ERROR,
+                    "NON_RETRYABLE_IN_REVERT",
+                    "NonRetryableExecutorException is forbidden inside doRevert() of '$componentName'",
+                    componentName,
+                    call
+                )
             }
 
-            val body = doRevert.body ?: continue
-            for (call in PsiTreeUtil.findChildrenOfType(body, PsiMethodCallExpression::class.java)) {
-                checkEntitySetterCall(call, "doRevert() in '$hookName'", hookName, addIssue)
-                if (call.methodExpression.referenceName == nextMethod) {
-                    val classAccess = call.argumentList.expressions.firstOrNull() as? PsiClassObjectAccessExpression
-                    if (classAccess != null && PsiUtil.resolveClassInClassTypeOnly(classAccess.operand.type) == null) {
+            if (methodName in REVERT_TERMINAL_METHODS && isStepApiCall(call)) {
+                transitionCount++
+            }
+
+            if (hookCheck != null && methodName in HOOK_NEXT_METHODS) {
+                val (expectedCategory, domainQName, hostCommandClass) = hookCheck
+                val classAccess = call.argumentList.expressions.firstOrNull() as? PsiClassObjectAccessExpression
+                if (classAccess != null) {
+                    val targetClass = PsiUtil.resolveClassInClassTypeOnly(classAccess.operand.type)
+                    if (targetClass == null) {
                         addIssue(
                             ValidationSeverity.ERROR,
                             "UNRESOLVED_EXECUTOR",
-                            "Cannot resolve next hook '${classAccess.operand.text}' in '$hookName'",
-                            hookName,
+                            "Cannot resolve next hook '${classAccess.operand.text}' in '$componentName'",
+                            componentName,
                             classAccess
                         )
+                    } else {
+                        val targetMatch = StackSagaPsiHelper.resolveExecutorInterface(targetClass)
+                        val expectedLabel = if (expectedCategory == ExecutorCategory.PRE) "PreExecutor" else "PostExecutor"
+                        val sameHost = hostCommandClass == null ||
+                            targetMatch?.hostCommandClass?.qualifiedName == hostCommandClass.qualifiedName
+                        if (targetMatch == null ||
+                            targetMatch.category != expectedCategory ||
+                            targetMatch.domainEntityClass.qualifiedName != domainQName ||
+                            !sameHost
+                        ) {
+                            addIssue(
+                                ValidationSeverity.ERROR,
+                                "INVALID_TRANSITION_TARGET",
+                                "'${targetClass.name}' is not a valid $expectedLabel for ${hostCommandClass?.name ?: "this DomainEntity"}",
+                                componentName,
+                                classAccess
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        for (throwStmt in PsiTreeUtil.findChildrenOfType(body, PsiThrowStatement::class.java)) {
+            val thrownClass = throwStmt.exception?.type?.let { PsiUtil.resolveClassInClassTypeOnly(it) } ?: continue
+            if (InheritanceUtil.isInheritor(thrownClass, StackSagaConstants.NON_RETRYABLE_EXCEPTION)) {
+                addIssue(
+                    ValidationSeverity.ERROR,
+                    "NON_RETRYABLE_IN_REVERT",
+                    "NonRetryableExecutorException is forbidden inside doRevert() of '$componentName'",
+                    componentName,
+                    throwStmt.exception ?: throwStmt
+                )
+            }
+        }
+
+        if (transitionCount == 0 && !hasNullReturn && StackSagaPsiHelper.isStepManagerType(doRevert.returnType)) {
+            addIssue(
+                ValidationSeverity.ERROR,
+                "NO_TRANSITION_IN_DOREVERT",
+                "doRevert() in '$componentName' has no $expectedStepName transition (e.g. .resumeToNextDefaultExecutor())",
+                componentName,
+                doRevert.nameIdentifier ?: doRevert
+            )
         }
     }
 
@@ -719,6 +768,69 @@ class StackSagaDomainValidator(private val project: Project) {
         }
     }
 
+    private fun collectNullReturns(
+        method: PsiMethod,
+        errorCode: String,
+        message: String,
+        componentName: String,
+        addIssue: (ValidationSeverity, String, String, String, PsiElement) -> Unit
+    ): Boolean {
+        val body = method.body ?: return false
+        var found = false
+        val isVoidMethod = method.returnType == PsiTypes.voidType()
+        val reported = hashSetOf<PsiElement>()
+
+        if (!isVoidMethod) {
+            for (ret in directReturnStatements(method)) {
+                if (isNullReturn(ret)) {
+                    found = true
+                    reported.add(ret)
+                    addIssue(ValidationSeverity.ERROR, errorCode, message, componentName, ret)
+                }
+            }
+        }
+
+        // Also catch explicit `return null;` or `x -> null` inside reactive/Mono lambdas within the method
+        for (ret in PsiTreeUtil.findChildrenOfType(body, PsiReturnStatement::class.java)) {
+            if (ret in reported) continue
+            val valExpr = ret.returnValue as? PsiLiteralExpression ?: continue
+            if (valExpr.value == null &&
+                PsiTreeUtil.getParentOfType(ret, PsiLambdaExpression::class.java) != null &&
+                PsiTreeUtil.getParentOfType(ret, PsiAnonymousClass::class.java) == null
+            ) {
+                found = true
+                addIssue(ValidationSeverity.ERROR, errorCode, message, componentName, ret)
+            }
+        }
+        for (lambda in PsiTreeUtil.findChildrenOfType(body, PsiLambdaExpression::class.java)) {
+            val lit = lambda.body as? PsiLiteralExpression ?: continue
+            if (lit.value == null && PsiTreeUtil.getParentOfType(lambda, PsiAnonymousClass::class.java) == null) {
+                found = true
+                addIssue(ValidationSeverity.ERROR, errorCode, message, componentName, lit)
+            }
+        }
+        return found
+    }
+
+    private fun checkStepSuccessEventName(
+        call: PsiMethodCallExpression,
+        componentName: String,
+        addIssue: (ValidationSeverity, String, String, String, PsiElement) -> Unit
+    ) {
+        if (call.methodExpression.referenceName != "success" || !isStepApiCall(call)) return
+        val firstArg = call.argumentList.expressions.firstOrNull() as? PsiLiteralExpression ?: return
+        val evName = firstArg.value as? String ?: return
+        if (evName.isBlank() || !StackSagaConstants.isValidEventName(evName)) {
+            addIssue(
+                ValidationSeverity.ERROR,
+                "INVALID_EVENT_NAME",
+                "Invalid event name '$evName' in '$componentName'; must match ^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$",
+                componentName,
+                firstArg
+            )
+        }
+    }
+
     private fun directReturnStatements(method: PsiMethod): List<PsiReturnStatement> {
         val body = method.body ?: return emptyList()
         return PsiTreeUtil.findChildrenOfType(body, PsiReturnStatement::class.java)
@@ -734,7 +846,7 @@ class StackSagaDomainValidator(private val project: Project) {
 
     private fun isStepApiCall(call: PsiMethodCallExpression): Boolean {
         val qName = call.resolveMethod()?.containingClass?.qualifiedName
-        if (qName != null) return qName.startsWith("org.stacksaga.api.step.")
+        if (qName != null) return StackSagaConstants.isStepManagerApiClass(qName)
         var q = call.methodExpression.qualifierExpression
         while (q is PsiMethodCallExpression) {
             if (q.methodExpression.referenceName == "success") return true

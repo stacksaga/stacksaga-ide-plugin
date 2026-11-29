@@ -35,4 +35,10 @@ object StackSagaConstants {
     fun isValidEventName(name: String): Boolean {
         return EXECUTOR_NAME_REGEX_UNKNOWN.matches(name) || EXECUTOR_NAME_REGEX.matches(name)
     }
+
+    fun isStepManagerApiClass(qualifiedName: String?): Boolean {
+        if (qualifiedName.isNullOrBlank()) return false
+        if (qualifiedName.startsWith("org.stacksaga.api.step.")) return true
+        return qualifiedName.startsWith("org.stacksaga.api.") && qualifiedName.contains("StepManager")
+    }
 }

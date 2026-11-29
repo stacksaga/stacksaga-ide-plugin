@@ -39,6 +39,9 @@ object StackSagaFlowJson {
         field("beanName", n.beanName); append(',')
         field("filePath", n.filePath); append(',')
         append("\"lineNumber\":").append(n.lineNumber).append(',')
+        field("revertFilePath", n.revertFilePath); append(',')
+        append("\"revertLineNumber\":").append(n.revertLineNumber?.toString() ?: "null").append(',')
+        append("\"compensateOnSelfFailure\":").append(n.compensateOnSelfFailure).append(',')
         append("\"preHooks\":[")
         n.preHooks.forEachIndexed { idx, h -> if (idx > 0) append(','); appendHook(h) }
         append("],\"postHooks\":[")
@@ -52,9 +55,11 @@ object StackSagaFlowJson {
         field("className", h.className); append(',')
         field("qualifiedName", h.qualifiedName); append(',')
         field("category", h.category.name); append(',')
+        field("runtime", h.runtime?.name); append(',')
         field("executeFor", h.executeFor); append(',')
         field("filePath", h.filePath); append(',')
-        append("\"lineNumber\":").append(h.lineNumber)
+        append("\"lineNumber\":").append(h.lineNumber).append(',')
+        append("\"revertLineNumber\":").append(h.revertLineNumber?.toString() ?: "null")
         append('}')
     }
 
