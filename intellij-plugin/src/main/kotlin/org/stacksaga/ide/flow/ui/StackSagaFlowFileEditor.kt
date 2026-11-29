@@ -1,11 +1,6 @@
 package org.stacksaga.ide.flow.ui
 
-import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.LafManagerListener
-import com.intellij.openapi.actionSystem.ActionManager
-import com.intellij.openapi.actionSystem.AnAction
-import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
@@ -39,12 +34,10 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.util.concurrency.AppExecutorUtil
-import com.intellij.util.ui.JBUI
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.stacksaga.ide.flow.StackSagaFlowGraphBuilder
 import org.stacksaga.ide.flow.StackSagaFlowJson
-import org.stacksaga.ide.ui.installHandCursorOnToolbarButtons
 import java.awt.BorderLayout
 import java.awt.Container
 import java.awt.Cursor
@@ -53,8 +46,6 @@ import java.beans.PropertyChangeListener
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -78,13 +69,10 @@ class StackSagaFlowFileEditor(
 ) : UserDataHolderBase(), FileEditor {
 
     private val rootPanel = JPanel(BorderLayout())
-    private val statusLabel = JLabel("Loading diagram...")
     private var browser: JBCefBrowser? = null
     private var httpServer: HttpServer? = null
 
     init {
-        rootPanel.add(createHeaderToolbar(), BorderLayout.NORTH)
-
         if (JBCefApp.isSupported()) {
             val server = startLocalServer()
             httpServer = server
@@ -103,39 +91,11 @@ class StackSagaFlowFileEditor(
             cefBrowser.loadURL("http://127.0.0.1:${server.address.port}/flow-diagram.html")
             rootPanel.add(cefBrowser.component, BorderLayout.CENTER)
         } else {
-            statusLabel.text = "JCEF unsupported"
             rootPanel.add(
                 JLabel("JCEF is not supported in this IDE runtime; cannot render interactive diagram.", SwingConstants.CENTER),
                 BorderLayout.CENTER
             )
         }
-    }
-
-    private fun createHeaderToolbar(): JComponent {
-        val header = JPanel(BorderLayout()).apply {
-            border = JBUI.Borders.compound(
-                JBUI.Borders.customLine(JBColor.border(), 0, 0, 1, 0),
-                JBUI.Borders.empty(2, 10)
-            )
-        }
-
-        statusLabel.foreground = JBColor.GRAY
-        header.add(statusLabel, BorderLayout.WEST)
-
-        val group = DefaultActionGroup().apply {
-            add(object : AnAction("Refresh Diagram", "Rescan Java code and update the flow diagram", AllIcons.Actions.Refresh), DumbAware {
-                override fun actionPerformed(e: AnActionEvent) {
-                    statusLabel.text = "Refreshing..."
-                    pushGraphUpdate()
-                }
-            })
-        }
-        val toolbar = ActionManager.getInstance().createActionToolbar("StackSagaFlowEditorToolbar", group, true).apply {
-            targetComponent = rootPanel
-            installHandCursorOnToolbarButtons(component)
-        }
-        header.add(toolbar.component, BorderLayout.EAST)
-        return header
     }
 
     private fun startLocalServer(): HttpServer {
@@ -151,8 +111,14 @@ class StackSagaFlowFileEditor(
 
         server.createContext("/api/graph") { exchange ->
             val payload = computeGraphPayloadJson()
-            updateTimestamp()
             sendResponse(exchange, 200, "application/json; charset=UTF-8", payload.toByteArray(StandardCharsets.UTF_8))
+            triggerBrowserRepaint()
+        }
+
+        server.createContext("/api/rendered") { exchange ->
+            exchange.requestBody.readAllBytes()
+            sendResponse(exchange, 204, "text/plain", ByteArray(0))
+            triggerBrowserRepaint()
         }
 
         server.createContext("/api/navigate") { exchange ->
@@ -211,66 +177,54 @@ class StackSagaFlowFileEditor(
     }
 
     private fun computeGraphPayloadJson(): String {
-        if (project.isDisposed) return """{"isLightTheme":false,"graph":null}"""
-        commitDocumentsOnEdt()
-        DumbService.getInstance(project).waitForSmartMode()
-
-        val graphJson = ReadAction.compute<String?, Throwable> {
-            val domainClass = JavaPsiFacade.getInstance(project)
-                .findClass(virtualFile.domainEntityQName, GlobalSearchScope.projectScope(project))
-                ?: return@compute null
-            val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
-            StackSagaFlowJson.toJson(graph)
-        }
         val isLight = JBColor.isBright()
-        return if (graphJson != null) {
-            """{"isLightTheme":$isLight,"graph":$graphJson}"""
-        } else {
+        if (project.isDisposed) return """{"isLightTheme":$isLight,"graph":null}"""
+        return try {
+            commitDocumentsOnEdt()
+            DumbService.getInstance(project).waitForSmartMode()
+
+            val graphJson = ReadAction.compute<String?, Throwable> {
+                val domainClass = JavaPsiFacade.getInstance(project)
+                    .findClass(virtualFile.domainEntityQName, GlobalSearchScope.projectScope(project))
+                    ?: return@compute null
+                val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+                StackSagaFlowJson.toJson(graph)
+            }
+            if (graphJson != null) {
+                """{"isLightTheme":$isLight,"graph":$graphJson}"""
+            } else {
+                """{"isLightTheme":$isLight,"graph":null}"""
+            }
+        } catch (_: Throwable) {
             """{"isLightTheme":$isLight,"graph":null}"""
         }
+    }
+
+    private fun triggerBrowserRepaint() {
+        val cefBrowser = browser ?: return
+        if (project.isDisposed) return
+        ApplicationManager.getApplication().invokeLater({
+            if (project.isDisposed) return@invokeLater
+            cefBrowser.cefBrowser.invalidate()
+            cefBrowser.component.revalidate()
+            cefBrowser.component.repaint()
+            rootPanel.revalidate()
+            rootPanel.repaint()
+        }, ModalityState.any())
     }
 
     private fun pushGraphUpdate() {
         val cefBrowser = browser ?: return
         if (project.isDisposed) return
-        ApplicationManager.getApplication().invokeLater {
-            if (project.isDisposed) return@invokeLater
-            PsiDocumentManager.getInstance(project).commitAllDocuments()
-            ReadAction.nonBlocking<String> {
-                val graphJson = JavaPsiFacade.getInstance(project)
-                    .findClass(virtualFile.domainEntityQName, GlobalSearchScope.projectScope(project))
-                    ?.let { StackSagaFlowGraphBuilder(project).buildForDomainEntity(it) }
-                    ?.let { StackSagaFlowJson.toJson(it) }
-                val isLight = JBColor.isBright()
-                if (graphJson != null) {
-                    """{"isLightTheme":$isLight,"graph":$graphJson}"""
-                } else {
-                    """{"isLightTheme":$isLight,"graph":null}"""
-                }
-            }
-                .inSmartMode(project)
-                .coalesceBy(this)
-                .finishOnUiThread(ModalityState.defaultModalityState()) { payload ->
-                    if (!project.isDisposed) {
-                        cefBrowser.cefBrowser.executeJavaScript(
-                            "if (window.renderStackSagaFlow) { window.renderStackSagaFlow($payload); }",
-                            cefBrowser.cefBrowser.url,
-                            0
-                        )
-                        updateTimestamp()
-                    }
-                }
-                .submit(AppExecutorUtil.getAppExecutorService())
-        }
-    }
-
-    private fun updateTimestamp() {
-        val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-        ApplicationManager.getApplication().invokeLater {
+        ApplicationManager.getApplication().invokeLater({
             if (!project.isDisposed) {
-                statusLabel.text = "${virtualFile.domainEntityName} — Updated at $time"
+                cefBrowser.cefBrowser.executeJavaScript(
+                    "if (window.__stackSagaBridge && window.__stackSagaBridge.refresh) { window.__stackSagaBridge.refresh(); }",
+                    cefBrowser.cefBrowser.url,
+                    0
+                )
             }
-        }
+        }, ModalityState.any())
     }
 
     private fun handleNavigate(payload: String?) {
@@ -405,6 +359,10 @@ class StackSagaFlowFileEditor(
     override fun addPropertyChangeListener(listener: PropertyChangeListener) {}
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
     override fun getFile(): VirtualFile = virtualFile
+
+    override fun selectNotify() {
+        triggerBrowserRepaint()
+    }
 
     override fun dispose() {
         httpServer?.stop(0)

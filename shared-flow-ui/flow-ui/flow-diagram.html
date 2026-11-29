@@ -384,8 +384,6 @@
       flex: 1;
       overflow: hidden;
       background-color: var(--bg);
-      isolation: isolate;
-      contain: strict;
       cursor: grab;
     }
     .viewport.panning,
@@ -397,8 +395,9 @@
       left: 0;
       top: 0;
       transform-origin: 0 0;
+    }
+    .viewport.panning .diagram-stage {
       will-change: transform;
-      backface-visibility: hidden;
     }
     svg#diagramSvg {
       display: block;
@@ -1141,6 +1140,40 @@
 
       let panZoomRaf = 0;
       let lastSvgScaleKey = '';
+      let needsFitOnResize = false;
+      let repaintRaf = 0;
+      let repaintTimer = 0;
+
+      function scheduleHostRepaint() {
+        // Force synchronous SVG layout commit before Chromium/JCEF captures the OSR frame
+        if (diagramStage) void diagramStage.offsetHeight;
+        if (svg && typeof svg.getBoundingClientRect === 'function') svg.getBoundingClientRect();
+        const notify = () => {
+          if (window.__stackSagaBridge && typeof window.__stackSagaBridge.notifyRendered === 'function') {
+            window.__stackSagaBridge.notifyRendered();
+          }
+        };
+        if (repaintRaf && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(repaintRaf);
+          repaintRaf = 0;
+        }
+        if (repaintTimer) {
+          clearTimeout(repaintTimer);
+          repaintTimer = 0;
+        }
+        if (typeof window.requestAnimationFrame === 'function') {
+          repaintRaf = window.requestAnimationFrame(() => {
+            repaintRaf = window.requestAnimationFrame(() => {
+              repaintRaf = 0;
+              notify();
+            });
+          });
+        }
+        repaintTimer = setTimeout(() => {
+          repaintTimer = 0;
+          notify();
+        }, 60);
+      }
 
       function applyTransformNow() {
         const b = state.contentBounds;
@@ -1156,7 +1189,7 @@
         }
         const tx = Math.round(state.panX);
         const ty = Math.round(state.panY);
-        diagramStage.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+        diagramStage.style.transform = `translate(${tx}px, ${ty}px)`;
         zoomReadout.textContent = Math.round(state.zoom * 100) + '%';
       }
 
@@ -1187,7 +1220,12 @@
       function fitToViewport() {
         const rect = viewport.getBoundingClientRect();
         const b = state.contentBounds;
-        if (!rect.width || !rect.height || !b.width || !b.height) return;
+        if (!rect.width || !rect.height) {
+          needsFitOnResize = true;
+          return;
+        }
+        if (!b.width || !b.height) return;
+        needsFitOnResize = false;
         const pad = 44;
         const zx = (rect.width - pad * 2) / b.width;
         const zy = (rect.height - pad * 2) / b.height;
@@ -1196,6 +1234,22 @@
         state.panY = Math.max(24, (rect.height - b.height * state.zoom) / 2);
         applyTransformNow();
       }
+
+      function handleViewportRevealOrResize() {
+        if (!state.graph) return;
+        const rect = viewport.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && needsFitOnResize) {
+          fitToViewport();
+        }
+        scheduleHostRepaint();
+      }
+      if (typeof ResizeObserver === 'function' && viewport) {
+        new ResizeObserver(handleViewportRevealOrResize).observe(viewport);
+      }
+      window.addEventListener('resize', handleViewportRevealOrResize);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) handleViewportRevealOrResize();
+      });
 
       // Pan & Zoom interactions
       let isPanning = false;
@@ -1571,10 +1625,16 @@
         const btn = document.getElementById('btnRefresh');
         btn.textContent = '↻ Refreshing...';
         btn.disabled = true;
+        let settled = false;
         const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(fallbackTimer);
           btn.textContent = '↻ Refresh';
           btn.disabled = false;
+          scheduleHostRepaint();
         };
+        const fallbackTimer = setTimeout(done, 15000);
         if (window.__stackSagaBridge && window.__stackSagaBridge.refresh) {
           Promise.resolve(window.__stackSagaBridge.refresh()).finally(done);
         } else {
@@ -5170,6 +5230,7 @@
         state.graph = payload ? payload.graph : null;
         renderGraph();
         fitToViewport();
+        scheduleHostRepaint();
       };
 
       if (window.__STACKSAGA_EMBEDDED_PAYLOAD__) {
@@ -5185,10 +5246,26 @@
         }
       } else if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
         function loadFromServer() {
-          return fetch('/api/graph', { cache: 'no-store' })
-            .then(function(r) { return r.json(); })
-            .then(function(payload) { window.renderStackSagaFlow(payload); })
-            .catch(function(err) { console.error('Failed to load StackSaga flow graph', err); });
+          return fetch('/api/graph?t=' + Date.now(), { cache: 'no-store' })
+            .then(function(r) {
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              return r.json();
+            })
+            .then(function(payload) {
+              window.renderStackSagaFlow(payload);
+              var btn = document.getElementById('btnRefresh');
+              if (btn) {
+                var now = new Date();
+                var hh = String(now.getHours()).padStart(2, '0');
+                var mm = String(now.getMinutes()).padStart(2, '0');
+                var ss = String(now.getSeconds()).padStart(2, '0');
+                btn.title = 'Rescan code and update diagram (Updated at ' + hh + ':' + mm + ':' + ss + ')';
+              }
+            })
+            .catch(function(err) {
+              console.error('Failed to load StackSaga flow graph', err);
+              scheduleHostRepaint();
+            });
         }
         function postText(endpoint, bodyText) {
           fetch(endpoint, {
@@ -5210,6 +5287,9 @@
           },
           setCursor: function(mode) {
             postText('/api/cursor', mode || 'default');
+          },
+          notifyRendered: function() {
+            postText('/api/rendered', '1');
           },
           refresh: loadFromServer
         };
