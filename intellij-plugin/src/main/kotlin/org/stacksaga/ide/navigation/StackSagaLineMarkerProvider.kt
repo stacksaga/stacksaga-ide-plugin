@@ -3,7 +3,9 @@ package org.stacksaga.ide.navigation
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerProvider
 import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder
+import com.intellij.ide.util.DefaultPsiElementCellRenderer
 import com.intellij.psi.*
+import com.intellij.psi.util.PsiTreeUtil
 import org.stacksaga.ide.StackSagaConstants
 import org.stacksaga.ide.icons.StackSagaIcons
 import org.stacksaga.ide.model.ExecutorCategory
@@ -55,6 +57,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
                 result.add(
                     NavigationGutterIconBuilder.create(StackSagaIcons.DomainEntity)
                         .setTargets(targets)
+                        .setCellRenderer { StackSagaNavigationCellRenderer() }
                         .setPopupTitle("StackSaga Components for ${psiClass.name}")
                         .setTooltipText("Navigate to Executors, Listeners & SagaTemplate usages")
                         .createLineMarkerInfo(anchor)
@@ -81,6 +84,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             result.add(
                 NavigationGutterIconBuilder.create(icon)
                     .setTargets(targets)
+                    .setCellRenderer { StackSagaNavigationCellRenderer() }
                     .setPopupTitle("Navigate from ${psiClass.name}")
                     .setTooltipText("Navigate to DomainEntity (${executorMatch.domainEntityClass.name}) & related steps")
                     .createLineMarkerInfo(anchor)
@@ -97,6 +101,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             result.add(
                 NavigationGutterIconBuilder.create(StackSagaIcons.Listener)
                     .setTargets(targets)
+                    .setCellRenderer { StackSagaNavigationCellRenderer() }
                     .setPopupTitle("StackSaga Domain for ${psiClass.name}")
                     .setTooltipText("Navigate to ${listenerMatch.domainEntityClass.name} & Executors")
                     .createLineMarkerInfo(anchor)
@@ -140,6 +145,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             result.add(
                 NavigationGutterIconBuilder.create(StackSagaIcons.SagaTemplate)
                     .setTargets(targets)
+                    .setCellRenderer { StackSagaNavigationCellRenderer() }
                     .setPopupTitle("Pausable Executors for ${domainEntity.name}")
                     .setTooltipText("Navigate to pausable Executors / ${domainEntity.name}")
                     .createLineMarkerInfo(anchor)
@@ -206,5 +212,41 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             return cached.executors.mapNotNull { it.pointer.element }
         }
         return StackSagaPsiHelper.findPausableExecutorsForDomain(domainClass)
+    }
+
+    private class StackSagaNavigationCellRenderer : DefaultPsiElementCellRenderer() {
+        override fun getElementText(element: PsiElement): String {
+            if (element is PsiMethodCallExpression || element is PsiAnnotation) {
+                val formatted = formatSingleLineSnippet(element.text)
+                if (formatted.isNotEmpty()) return formatted
+            }
+            return formatSingleLineSnippet(super.getElementText(element))
+        }
+
+        override fun getContainerText(element: PsiElement, name: String?): String? {
+            if (element is PsiMethodCallExpression || element is PsiAnnotation) {
+                val ownerClass = PsiTreeUtil.getParentOfType(element, PsiClass::class.java)
+                if (ownerClass != null) {
+                    val ownerMethod = PsiTreeUtil.getParentOfType(element, PsiMethod::class.java)
+                    val location = if (ownerMethod != null) "${ownerClass.name}.${ownerMethod.name}()" else ownerClass.name
+                    if (!location.isNullOrBlank()) return "(in $location)"
+                }
+            }
+            return super.getContainerText(element, name)?.let { formatSingleLineSnippet(it) }
+        }
+    }
+
+    internal companion object {
+        private val MULTI_SPACE_REGEX = Regex("\\s+")
+        private val DOT_SPACE_REGEX = Regex("\\s+\\.")
+
+        internal fun formatSingleLineSnippet(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            val collapsed = raw
+                .replace(MULTI_SPACE_REGEX, " ")
+                .replace(DOT_SPACE_REGEX, ".")
+                .trim()
+            return if (collapsed.length > 110) collapsed.take(107) + "..." else collapsed
+        }
     }
 }

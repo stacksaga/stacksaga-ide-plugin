@@ -170,6 +170,23 @@ class StackSagaNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(controllerGutters.any { resolveTargets(it).contains(cmdClass) })
     }
 
+    fun testCollapsesMultiLineCallSnippetsIntoCleanSingleLine() {
+        val multiLine = """
+            stepManager
+                    .success("VALIDATED_USER")
+                    .asSync()
+                    .noPause()
+                    .toNextExecutor(ReserveOrderExecutor.class)
+        """.trimIndent()
+        val formatted = StackSagaLineMarkerProvider.formatSingleLineSnippet(multiLine)
+        assertFalse("Formatted snippet must not contain newlines: $formatted", formatted.contains('\n'))
+        assertFalse("Formatted snippet must not contain double spaces: $formatted", formatted.contains("  "))
+        assertEquals(
+            "stepManager.success(\"VALIDATED_USER\").asSync().noPause().toNextExecutor(ReserveOrderExecutor.class)",
+            formatted
+        )
+    }
+
     private fun resolveTargets(gutter: com.intellij.codeInsight.daemon.GutterMark): List<PsiElement> {
         val renderer = gutter as? com.intellij.codeInsight.daemon.LineMarkerInfo.LineMarkerGutterIconRenderer<*> ?: return emptyList()
         val info = renderer.lineMarkerInfo as? RelatedItemLineMarkerInfo<*> ?: return emptyList()
