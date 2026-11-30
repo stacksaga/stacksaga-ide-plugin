@@ -651,6 +651,115 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(json.contains("\"targetHookId\":\"PRE:com.example.hookbranch.SecondPreHook\""))
     }
 
+    fun testModelsNonRetryableThrowAsRollbackTransition() {
+        val domainClass = myFixture.addClass(
+            """
+            package com.example.failbranch;
+            import org.stacksaga.api.DomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntity;
+            import org.stacksaga.annotation.SagaDomainEntityVersion;
+
+            @SagaDomainEntity(
+                name = "FailBranchDomain",
+                version = @SagaDomainEntityVersion(major = 1, minor = 0, patch = 0)
+            )
+            public class FailBranchDomain extends DomainEntity {
+                public boolean allowPayment() { return false; }
+                public boolean isUserValidated() { return true; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.failbranch;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+            import org.stacksaga.exception.execution.NonRetryableExecutorException;
+
+            @SagaExecutor(executeFor = "billing-service", value = "alwaysFailCommand")
+            public class AlwaysFailCommandExecutor implements CommandExecutor<FailBranchDomain> {
+                public ProcessStepManager<FailBranchDomain> doProcess(FailBranchDomain de, ProcessStepManager<FailBranchDomain> stepManager) {
+                    throw NonRetryableExecutorException.buildWith(new RuntimeException("blocked"))
+                        .withEvent("BLOCKED_STEP")
+                        .compensateThisStep(false)
+                        .build();
+                }
+
+                public Object doRevert(Object ctx, Object mgr) { return mgr; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.failbranch;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.CommandExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+            import org.stacksaga.exception.execution.NonRetryableExecutorException;
+
+            @SagaExecutor(executeFor = "payment-service", value = "branchPayCommand")
+            public class BranchPayCommandExecutor implements CommandExecutor<FailBranchDomain> {
+                public ProcessStepManager<FailBranchDomain> doProcess(FailBranchDomain de, ProcessStepManager<FailBranchDomain> stepManager) {
+                    if (de.allowPayment()) {
+                        if (de.isUserValidated()) {
+                            return stepManager.success("VERIFIED_NEXT").asSync().noPause().toNextExecutor(AlwaysFailCommandExecutor.class);
+                        } else {
+                            return stepManager.success("PAID").asSync().noPause().complete();
+                        }
+                    } else {
+                        throw NonRetryableExecutorException.buildWith(new RuntimeException("insufficient"))
+                            .withEvent("PAYMENT_DECLINED")
+                            .compensateThisStep(true)
+                            .build();
+                    }
+                }
+
+                public Object doRevert(Object ctx, Object mgr) { return mgr; }
+            }
+            """.trimIndent()
+        )
+
+        myFixture.addClass(
+            """
+            package com.example.failbranch;
+            import org.stacksaga.core.SagaTemplate;
+
+            public class FailController {
+                private SagaTemplate<FailBranchDomain> sagaTemplate;
+                public void start() {
+                    sagaTemplate.init(() -> new FailBranchDomain()).configure(c -> c).startWith(BranchPayCommandExecutor.class).fireAndForget().execute();
+                }
+            }
+            """.trimIndent()
+        )
+
+        val graph = StackSagaFlowGraphBuilder(project).buildForDomainEntity(domainClass)
+        val blocking = graph.validationIssues.filter { it.severity == ValidationSeverity.ERROR }
+        assertTrue("Expected no NO_TRANSITION_IN_DOPROCESS error for throw-only executor, got $blocking", blocking.isEmpty())
+
+        val nextEdge = graph.edges.first { it.eventName == "VERIFIED_NEXT" }
+        assertEquals(listOf("de.allowPayment()", "de.isUserValidated()"), nextEdge.conditionParts)
+
+        val paidEdge = graph.edges.first { it.eventName == "PAID" }
+        assertEquals(listOf("de.allowPayment()", "else"), paidEdge.conditionParts)
+
+        val failEdge = graph.edges.first { it.isFailureTransition }
+        assertEquals("PAYMENT_DECLINED", failEdge.eventName)
+        assertEquals(listOf("else"), failEdge.conditionParts)
+        assertEquals("else", failEdge.conditionLabel)
+        assertTrue(failEdge.compensateThisStep)
+        assertFalse("Throw edge must never target terminal:COMPLETED", failEdge.targetId == "terminal:COMPLETED")
+
+        val json = StackSagaFlowJson.toJson(graph)
+        assertTrue(json.contains("\"isFailureTransition\":true"))
+        assertTrue(json.contains("\"compensateThisStep\":true"))
+        assertTrue(json.contains("\"eventName\":\"PAYMENT_DECLINED\""))
+        assertTrue(json.contains("\"conditionParts\":[\"de.allowPayment()\",\"else\"]"))
+    }
+
     private fun addStackSagaApiStubs() {
         myFixture.addClass("package org.stacksaga.api; public abstract class DomainEntity {}")
         myFixture.addClass("package org.stacksaga.annotation; public @interface SagaDomainEntityVersion { int major(); int minor(); int patch(); }")
@@ -724,6 +833,7 @@ class StackSagaFlowGraphBuilderTest : LightJavaCodeInsightFixtureTestCase() {
             public class NonRetryableExecutorException extends RuntimeException {
                 public static Builder buildWith(Throwable cause) { return new Builder(); }
                 public static class Builder {
+                    public Builder withEvent(String ev) { return this; }
                     public Builder compensateThisStep(boolean val) { return this; }
                     public NonRetryableExecutorException build() { return new NonRetryableExecutorException(); }
                 }

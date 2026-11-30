@@ -26,6 +26,11 @@ data class ListenerInterfaceMatch(
     val domainEntityClass: PsiClass
 )
 
+data class NonRetryableThrowDetails(
+    val eventName: String?,
+    val compensateThisStep: Boolean
+)
+
 object StackSagaPsiHelper {
 
     private val EXECUTOR_INTERFACE_SPECS = listOf(
@@ -230,6 +235,56 @@ object StackSagaPsiHelper {
             return isStepManagerType(inner)
         }
         return false
+    }
+
+    fun extractNonRetryableThrowDetails(statement: PsiThrowStatement): NonRetryableThrowDetails? {
+        val expr = statement.exception ?: return null
+        val thrownClass = expr.type?.let { PsiUtil.resolveClassInClassTypeOnly(it) }
+        var isNonRetryable = thrownClass != null &&
+            InheritanceUtil.isInheritor(thrownClass, StackSagaConstants.NON_RETRYABLE_EXCEPTION)
+
+        var eventName: String? = null
+        var compensateThisStep = false
+
+        var current: PsiExpression? = expr
+        while (current is PsiMethodCallExpression) {
+            when (current.methodExpression.referenceName) {
+                "withEvent" -> {
+                    val arg = current.argumentList.expressions.firstOrNull()
+                    eventName = when (arg) {
+                        is PsiLiteralExpression -> arg.value as? String ?: arg.text
+                        is PsiReferenceExpression -> arg.referenceName ?: arg.text
+                        else -> arg?.text
+                    }
+                }
+                "compensateThisStep" -> {
+                    if (current.argumentList.expressions.firstOrNull()?.text?.trim() == "true") {
+                        compensateThisStep = true
+                    }
+                }
+                "buildWith" -> {
+                    val qualifierName = (current.methodExpression.qualifierExpression as? PsiReferenceExpression)?.referenceName
+                    if (current.resolveMethod()?.containingClass?.qualifiedName == StackSagaConstants.NON_RETRYABLE_EXCEPTION ||
+                        qualifierName == "NonRetryableExecutorException"
+                    ) {
+                        isNonRetryable = true
+                    }
+                }
+            }
+            current = current.methodExpression.qualifierExpression
+        }
+
+        if (!isNonRetryable && expr is PsiNewExpression) {
+            val ref = expr.classReference
+            if (ref?.qualifiedName == StackSagaConstants.NON_RETRYABLE_EXCEPTION ||
+                ref?.referenceName == "NonRetryableExecutorException"
+            ) {
+                isNonRetryable = true
+            }
+        }
+
+        if (!isNonRetryable) return null
+        return NonRetryableThrowDetails(eventName = eventName, compensateThisStep = compensateThisStep)
     }
 
     val TRANSITION_METHOD_NAMES = setOf(

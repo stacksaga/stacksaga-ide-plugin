@@ -891,6 +891,7 @@
         <span class="legend-item"><span class="diamond-dot" style="background:var(--cond-border)"></span>Condition (if/else)</span>
         <span class="legend-item"><span class="dot" style="background:var(--pre)"></span>Pre-Revert</span>
         <span class="legend-item"><span class="dot" style="background:var(--post)"></span>Post-Revert</span>
+        <span class="legend-item"><span class="dot" style="background:var(--err)"></span>Fail / Throw Rollback</span>
         <span class="legend-item">Hover any highlighted component • Click to open code</span>
       </div>
 
@@ -1676,6 +1677,7 @@
         const outEdgeObjs = new Map(rawNodes.map(n => [n.id, []]));
         const inDegRaw = new Map(rawNodes.map(n => [n.id, 0]));
         rawEdges.forEach((e, idx) => {
+          if (e.isFailureTransition) return;
           if (nodeById.has(e.sourceId) && nodeById.has(e.targetId)) {
             outEdgeObjs.get(e.sourceId).push({ e, idx });
             inDegRaw.set(e.targetId, (inDegRaw.get(e.targetId) || 0) + 1);
@@ -1715,12 +1717,36 @@
         rawNodes.forEach(n => classifyDfs(n.id));
 
         const fwdOut = new Map(rawNodes.map(n => [n.id, []]));
+        const fwdRevAll = new Map(rawNodes.map(n => [n.id, []]));
         rawEdges.forEach((e, idx) => {
-          if (backEdgeIdxSet.has(idx)) return;
+          if (e.isFailureTransition || backEdgeIdxSet.has(idx)) return;
           if (nodeById.has(e.sourceId) && nodeById.has(e.targetId)) {
             fwdOut.get(e.sourceId).push(e);
+            fwdRevAll.get(e.targetId).push(e.sourceId);
           }
         });
+
+        const findUpstreamCommands = (nodeId) => {
+          if (!nodeById.has(nodeId)) return [];
+          const found = [];
+          const visited = new Set([nodeId]);
+          const q = [...(fwdRevAll.get(nodeId) || [])];
+          while (q.length > 0) {
+            const curId = q.shift();
+            if (visited.has(curId)) continue;
+            visited.add(curId);
+            const curNode = nodeById.get(curId);
+            if (!curNode) continue;
+            if (curNode.kind === 'COMMAND_EXECUTOR') {
+              found.push(curId);
+            } else {
+              (fwdRevAll.get(curId) || []).forEach(pid => {
+                if (!visited.has(pid)) q.push(pid);
+              });
+            }
+          }
+          return found;
+        };
 
         const cmdNextMap = new Map(cmdNodes.map(n => [n.id, new Map()]));
         const cmdPrevMap = new Map(cmdNodes.map(n => [n.id, new Map()]));
@@ -1848,6 +1874,7 @@
           skippedAllQueries,
           backEdgeIdxSet,
           fwdOut,
+          findUpstreamCommands,
           cmdNextMap,
           cmdPrevMap,
           rootSkippedMap,
@@ -2674,11 +2701,13 @@
           preHooks: [],
           postHooks: []
         }));
-        const fwdExpanded = expandWithConditionDiamonds({ ...rawGraph, nodes: topRawNodes }, false);
-        const fwdLayout = layoutLeftToRight(fwdExpanded.nodes, fwdExpanded.edges, false, minColWidthByNodeId);
+        const fwdExpanded = expandWithConditionDiamonds({ ...rawGraph, nodes: topRawNodes }, false, { includeFailTerminals: false });
+        const failDropEdges = fwdExpanded.edges.filter(e => e.isFailureTransition);
+        const normalFwdEdges = fwdExpanded.edges.filter(e => !e.isFailureTransition);
+        const fwdLayout = layoutLeftToRight(fwdExpanded.nodes, normalFwdEdges, false, minColWidthByNodeId);
         const fwdNodeById = new Map(fwdExpanded.nodes.map(n => [n.id, n]));
         const fwdRoutedRes = routeAllEdges(
-          fwdExpanded.edges,
+          normalFwdEdges,
           fwdLayout.positions,
           fwdNodeById,
           fwdLayout.layerRanges,
@@ -2740,7 +2769,8 @@
         }
 
         const dividerY = forwardBottomY + 38;
-        const lowerBandTopY = dividerY + 68;
+        const failBusReservedH = failDropEdges.length > 0 ? Math.max(24, failDropEdges.length * 22 + 12) : 0;
+        const lowerBandTopY = dividerY + 68 + failBusReservedH;
         laneDecorations.push({ type: 'DIVIDER', y: dividerY });
         laneDecorations.push({
           type: 'LANE_HEADER',
@@ -3180,6 +3210,103 @@
 
         unitCmdEdges.forEach(item => combinedRouted.push(item));
 
+        // Explicit Throw NonRetryableExecutorException branches -> Compensating Rollback Lane
+        let staticFailBusIdx = 0;
+        const staticSelfDropCmdIds = new Set();
+        failDropEdges.forEach((fe) => {
+          const originId = fe.originSourceId || fe.sourceId;
+          const srcPos = positions.get(fe.sourceId);
+          const srcNode = fwdNodeById.get(fe.sourceId);
+          if (!srcPos) return;
+
+          const selfComp = Boolean(fe.compensateThisStep && unitMeta.has(originId));
+          let targetIds;
+          if (selfComp) {
+            targetIds = [originId];
+            staticSelfDropCmdIds.add(originId);
+          } else {
+            const directPrev = rb.cmdPrevMap.get(originId);
+            if (directPrev && directPrev.size > 0) {
+              targetIds = Array.from(directPrev.keys());
+            } else {
+              const upstream = rb.findUpstreamCommands(originId).filter(id => unitMeta.has(id));
+              targetIds = upstream.length > 0 ? upstream : [revTermNode.id];
+            }
+          }
+
+          const colLayerMaxX = fwdLayout.layerRanges.get(srcPos.layer)?.maxX ?? (srcPos.x + srcPos.w);
+          const hasLowerRowInCol = Array.from(positions.entries()).some(([nid, p]) => {
+            const nd = fwdNodeById.get(nid);
+            return nd && p.layer === srcPos.layer && p.y > srcPos.y + 4;
+          });
+
+          targetIds.forEach((tid) => {
+            const isToReverted = tid === revTermNode.id;
+            const targetPos = isToReverted ? revTermPos : unitMeta.get(tid)?.entryPos;
+            const targetNode = isToReverted ? revTermNode : allNodes.find(n => n.id === unitMeta.get(tid)?.entryId);
+            if (!targetPos) return;
+
+            const busY = dividerY + 46 + (staticFailBusIdx * 22);
+            staticFailBusIdx++;
+            const entryX = targetPos.x + targetPos.w / 2;
+            const entryY = targetPos.y;
+            let pts;
+            let labelPosX;
+
+            if (srcNode?.kind === 'DECISION_DIAMOND' && fe.branchPort === 'right') {
+              const sx = srcPos.x + srcPos.w;
+              const sy = srcPos.y + srcPos.h / 2;
+              const turnX = Math.max(sx + 24, colLayerMaxX + 20);
+              pts = [[sx, sy], [turnX, sy], [turnX, busY], [entryX, busY], [entryX, entryY]];
+              labelPosX = (turnX + entryX) / 2;
+            } else if (hasLowerRowInCol) {
+              const sx = srcNode?.kind === 'DECISION_DIAMOND' ? (srcPos.x + srcPos.w / 2) : (srcPos.x + srcPos.w);
+              const sy = srcNode?.kind === 'DECISION_DIAMOND' ? (srcPos.y + srcPos.h) : (srcPos.y + srcPos.h * 0.72);
+              const sideX = colLayerMaxX + 20;
+              pts = srcNode?.kind === 'DECISION_DIAMOND'
+                ? [[sx, sy], [sx, sy + 14], [sideX, sy + 14], [sideX, busY], [entryX, busY], [entryX, entryY]]
+                : [[sx, sy], [sideX, sy], [sideX, busY], [entryX, busY], [entryX, entryY]];
+              labelPosX = (sideX + entryX) / 2;
+            } else {
+              const dropX = srcPos.x + srcPos.w / 2;
+              const dropY = srcPos.y + srcPos.h;
+              pts = Math.abs(dropX - entryX) < 2
+                ? [[dropX, dropY], [entryX, entryY]]
+                : [[dropX, dropY], [dropX, busY], [entryX, busY], [entryX, entryY]];
+              labelPosX = (dropX + entryX) / 2;
+            }
+
+            const defaultReason = selfComp
+              ? 'NonRetryable (compensateThisStep)'
+              : (isToReverted ? 'NonRetryable (REVERTED)' : 'NonRetryable → Rollback');
+            const branchBadge = fe.branchLabel
+              ? `${fe.branchLabel} • ⚡ THROW`
+              : (selfComp ? '⚡ THROW (compensateThisStep)' : '⚡ THROW FAIL');
+
+            combinedRouted.push({
+              edge: {
+                id: `duale_throw_${fe.id}_${tid}`,
+                sourceId: fe.sourceId,
+                originSourceId: originId,
+                targetId: isToReverted ? revTermNode.id : unitMeta.get(tid).entryId,
+                branchLabel: branchBadge,
+                eventName: fe.eventName || defaultReason,
+                isFailureDrop: true,
+                isThrownFailDrop: true,
+                filePath: fe.filePath || fwdNodeById.get(originId)?.filePath,
+                lineNumber: fe.lineNumber || fwdNodeById.get(originId)?.lineNumber || 1
+              },
+              srcNode,
+              dstNode: targetNode,
+              lane: 'FAILURE_DROP',
+              pts,
+              d: pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(pt[0] * 10) / 10} ${Math.round(pt[1] * 10) / 10}`).join(' '),
+              labelX: labelPosX,
+              labelY: busY
+            });
+          });
+        });
+
         // Failure Drop Trigger Guides & Active Failure Trace Drop
         if (simState) {
           const failedUnit = unitMeta.get(simState.failedCmdId);
@@ -3193,7 +3320,7 @@
             const dropY = fp.y + fp.h;
             const entryX = targetPos.x + targetPos.w / 2;
             const entryY = targetPos.y;
-            const busY = dividerY + (tIdx * 16);
+            const busY = dividerY + (staticFailBusIdx > 0 ? 46 + staticFailBusIdx * 22 : 0) + (tIdx * 16);
             const colLayerMaxX = fwdLayout.layerRanges.get(fp.layer)?.maxX ?? (fp.x + fp.w);
             const hasLowerRowInCol = rb.cmdNodes.some(c => {
               const p = positions.get(c.id);
@@ -3218,6 +3345,7 @@
                 branchLabel: simState.selfComp ? '⚡ FAIL (compensateThisStep)' : '⚡ ON FAIL',
                 eventName: tid === revTermNode.id ? 'NO PRIOR COMMANDS' : 'START LIFO REVERT',
                 isFailureDrop: true,
+                isSimFailDrop: true,
                 filePath: fwdNodeById.get(simState.failedCmdId)?.filePath,
                 lineNumber: fwdNodeById.get(simState.failedCmdId)?.lineNumber
               },
@@ -3240,7 +3368,7 @@
               const op = positions.get(other.id);
               return op && op.layer === fp.layer && op.y > fp.y;
             });
-            if (cmd.compensateOnSelfFailure && !hasLowerRowInCol) {
+            if (cmd.compensateOnSelfFailure && !hasLowerRowInCol && !staticSelfDropCmdIds.has(cmd.id)) {
               const cx = u.colCenterX;
               combinedRouted.push({
                 edge: {
@@ -3288,11 +3416,12 @@
        * Expand raw graph edges that carry if/else/switch conditions into explicit
        * standard flowchart DECISION_DIAMOND nodes so branches are visually clear.
        */
-      function expandWithConditionDiamonds(rawGraph, isRollback) {
+      function expandWithConditionDiamonds(rawGraph, isRollback, options) {
         if (isRollback) {
           return buildRollbackFlow(rawGraph);
         }
 
+        const includeFailTerminals = !options || options.includeFailTerminals !== false;
         const nodes = rawGraph.nodes.map(n => ({ ...n }));
         const outBySource = new Map();
         rawGraph.edges.forEach(e => {
@@ -3304,105 +3433,175 @@
         let diamondSeq = 0;
         const nodeById = new Map(nodes.map(n => [n.id, n]));
 
-        for (const [sourceId, list] of outBySource.entries()) {
-          const conditional = list.filter(e => Boolean(e.conditionLabel));
-          const unconditional = list.filter(e => !e.conditionLabel);
+        const mapEdgeTarget = (edge, originSourceId) => {
+          if (!edge.isFailureTransition) {
+            return { ...edge, originSourceId };
+          }
+          if (!includeFailTerminals) {
+            return { ...edge, originSourceId };
+          }
+          const termId = `failterm:${edge.id}`;
+          nodes.push({
+            id: termId,
+            label: edge.compensateThisStep ? 'SELF REVERT' : 'TRIGGERS REVERT',
+            kind: 'TERMINAL_COMPLETED',
+            isFailureRollbackTerminal: true,
+            executeFor: edge.compensateThisStep ? 'Throw NonRetryable (compensateThisStep)' : 'Throw NonRetryable → Rollback',
+            filePath: edge.filePath,
+            lineNumber: edge.lineNumber || 1
+          });
+          return { ...edge, originSourceId, targetId: termId };
+        };
 
-          unconditional.forEach(e => expandedEdges.push({ ...e }));
+        const getCondParts = (edge) => {
+          if (Array.isArray(edge.conditionParts) && edge.conditionParts.length > 0) {
+            return edge.conditionParts.map(s => String(s || '').trim()).filter(Boolean);
+          }
+          return edge.conditionLabel ? [String(edge.conditionLabel).trim()] : [];
+        };
 
-          if (conditional.length === 0) continue;
+        const expandBranchGroup = (parentId, inPort, inLabel, items, originSourceId) => {
+          if (!items || items.length === 0) return;
 
-          const srcNode = nodeById.get(sourceId);
-          const isSwitchStyle = conditional.some(e => e.conditionLabel.startsWith('case ') || e.conditionLabel === 'default');
+          // Base case: items whose condition path is exhausted connect directly to target
+          const leafItems = items.filter(it => it.remParts.length === 0);
+          const nestedItems = items.filter(it => it.remParts.length > 0);
+          leafItems.forEach(it => {
+            expandedEdges.push(mapEdgeTarget({
+              ...it.edge,
+              sourceId: parentId,
+              branchLabel: inLabel !== undefined && inLabel !== null ? inLabel : it.edge.branchLabel,
+              branchPort: inPort || it.edge.branchPort
+            }, originSourceId));
+          });
+          if (nestedItems.length === 0) return;
 
-          if (isSwitchStyle) {
-            const orderedCases = [...conditional].sort((a, b) => (a.lineNumber || 0) - (b.lineNumber || 0));
-            const switchExpr = orderedCases.find(e => e.switchExpression)?.switchExpression;
-            const dId = `diamond:${++diamondSeq}:${sourceId}`;
+          const isSwitchLevel = nestedItems.some(it => it.remParts[0].startsWith('case ') || it.remParts[0] === 'default');
+          const srcNode = nodeById.get(originSourceId);
+
+          if (isSwitchLevel) {
+            const caseGroups = new Map();
+            nestedItems.forEach(it => {
+              const head = it.remParts[0];
+              if (!caseGroups.has(head)) caseGroups.set(head, []);
+              caseGroups.get(head).push({ edge: it.edge, remParts: it.remParts.slice(1) });
+            });
+            const orderedEntries = Array.from(caseGroups.entries()).sort((a, b) => {
+              const minA = Math.min(...a[1].map(x => x.edge.lineNumber || 0));
+              const minB = Math.min(...b[1].map(x => x.edge.lineNumber || 0));
+              return minA - minB;
+            });
+            const switchExpr = nestedItems.find(it => it.edge.switchExpression)?.edge.switchExpression;
+            const dId = `diamond:${++diamondSeq}:${originSourceId}`;
+            const firstLine = orderedEntries[0][1][0]?.edge.lineNumber || 1;
             nodes.push({
               id: dId,
               label: switchExpr ? `switch (${switchExpr})` : 'switch',
               kind: 'DECISION_DIAMOND',
-              filePath: srcNode?.filePath || orderedCases[0].filePath,
-              lineNumber: orderedCases[0].lineNumber
+              filePath: srcNode?.filePath || orderedEntries[0][1][0]?.edge.filePath,
+              lineNumber: firstLine
             });
             expandedEdges.push({
               id: `de_in_${dId}`,
-              sourceId,
+              sourceId: parentId,
               targetId: dId,
               eventName: null,
-              branchLabel: null,
+              branchLabel: inLabel || null,
+              branchPort: inPort || 'right',
               executionMode: 'SYNC_CONTINUOUS',
               isPauseResumeTransition: false,
               filePath: srcNode?.filePath,
-              lineNumber: srcNode?.lineNumber || 1
+              lineNumber: srcNode?.lineNumber || firstLine
             });
-            orderedCases.forEach((e, idx) => {
-              expandedEdges.push({
-                ...e,
-                sourceId: dId,
-                branchLabel: `${idx + 1}. ${e.conditionLabel}`,
-                branchPort: idx === 0 ? 'right' : 'bottom'
-              });
+            orderedEntries.forEach(([caseHead, subList], idx) => {
+              expandBranchGroup(
+                dId,
+                idx === 0 ? 'right' : 'bottom',
+                `${idx + 1}. ${caseHead}`,
+                subList,
+                originSourceId
+              );
             });
-          } else {
-            // Standard if / else-if / else chain using Decision Diamonds
-            const nonElse = conditional.filter(e => e.conditionLabel !== 'else');
-            const elseEdges = conditional.filter(e => e.conditionLabel === 'else');
-
-            if (nonElse.length === 0) {
-              elseEdges.forEach(e => expandedEdges.push({ ...e, branchLabel: 'else' }));
-              continue;
-            }
-
-            let prevId = sourceId;
-            let prevPort = 'right';
-
-            nonElse.forEach((ifEdge, idx) => {
-              const dId = `diamond:${++diamondSeq}:${sourceId}`;
-              nodes.push({
-                id: dId,
-                label: ifEdge.conditionLabel,
-                kind: 'DECISION_DIAMOND',
-                filePath: ifEdge.filePath,
-                lineNumber: ifEdge.lineNumber
-              });
-
-              expandedEdges.push({
-                id: `de_link_${dId}`,
-                sourceId: prevId,
-                targetId: dId,
-                eventName: null,
-                branchLabel: idx === 0 ? null : 'False',
-                branchPort: prevPort,
-                executionMode: 'SYNC_CONTINUOUS',
-                isPauseResumeTransition: false,
-                filePath: ifEdge.filePath,
-                lineNumber: ifEdge.lineNumber
-              });
-
-              // True branch out of this diamond
-              expandedEdges.push({
-                ...ifEdge,
-                sourceId: dId,
-                branchLabel: 'True',
-                branchPort: 'right'
-              });
-
-              prevId = dId;
-              prevPort = 'bottom';
-            });
-
-            // Remaining else edge(s) connect from the last diamond's False (bottom) port
-            elseEdges.forEach(elseEdge => {
-              expandedEdges.push({
-                ...elseEdge,
-                sourceId: prevId,
-                branchLabel: 'False (else)',
-                branchPort: 'bottom'
-              });
-            });
+            return;
           }
+
+          // Standard if / else-if / else chain grouped cleanly by unique condition head at this nesting level
+          const nonElseMap = new Map();
+          const elseList = [];
+          nestedItems.forEach(it => {
+            const head = it.remParts[0];
+            if (head === 'else') {
+              elseList.push({ edge: it.edge, remParts: it.remParts.slice(1) });
+            } else {
+              if (!nonElseMap.has(head)) nonElseMap.set(head, []);
+              nonElseMap.get(head).push({ edge: it.edge, remParts: it.remParts.slice(1) });
+            }
+          });
+
+          if (nonElseMap.size === 0) {
+            elseList.forEach(it => {
+              expandBranchGroup(parentId, inPort || 'bottom', inLabel || 'else', [it], originSourceId);
+            });
+            return;
+          }
+
+          let prevId = parentId;
+          let prevPort = inPort || 'right';
+          let prevLabel = inLabel;
+          let idx = 0;
+
+          nonElseMap.forEach((subList, condHead) => {
+            const dId = `diamond:${++diamondSeq}:${originSourceId}`;
+            const firstEdge = subList[0].edge;
+            nodes.push({
+              id: dId,
+              label: condHead,
+              kind: 'DECISION_DIAMOND',
+              filePath: firstEdge.filePath,
+              lineNumber: firstEdge.lineNumber
+            });
+            expandedEdges.push({
+              id: `de_link_${dId}`,
+              sourceId: prevId,
+              targetId: dId,
+              eventName: null,
+              branchLabel: idx === 0 ? (prevLabel || null) : 'False',
+              branchPort: prevPort,
+              executionMode: 'SYNC_CONTINUOUS',
+              isPauseResumeTransition: false,
+              filePath: firstEdge.filePath,
+              lineNumber: firstEdge.lineNumber
+            });
+
+            // True branch of this diamond recurses on inner branches sharing this condition head
+            expandBranchGroup(dId, 'right', 'True', subList, originSourceId);
+
+            prevId = dId;
+            prevPort = 'bottom';
+            prevLabel = 'False';
+            idx++;
+          });
+
+          if (elseList.length > 0) {
+            expandBranchGroup(prevId, 'bottom', 'False (else)', elseList, originSourceId);
+          }
+        };
+
+        for (const [sourceId, list] of outBySource.entries()) {
+          const conditional = list.filter(e => getCondParts(e).length > 0);
+          const unconditional = list.filter(e => getCondParts(e).length === 0);
+
+          unconditional.forEach(e => expandedEdges.push(mapEdgeTarget(e, sourceId)));
+
+          if (conditional.length === 0) continue;
+
+          expandBranchGroup(
+            sourceId,
+            'right',
+            null,
+            conditional.map(e => ({ edge: e, remParts: getCondParts(e) })),
+            sourceId
+          );
         }
 
         return { nodes, edges: expandedEdges };
@@ -3449,8 +3648,14 @@
       }
 
       function getDiamondLines(node) {
-        const text = String(node.label || '');
-        return wrapLines(text.startsWith('switch') ? text : text + ' ?', 16, 2);
+        let text = String(node.label || '');
+        if (!text.startsWith('switch') && text.length > 26) {
+          text = text
+            .replace(/^context\.currentDomainEntityState\(\)\./, 'state.')
+            .replace(/^context\.finalDomainEntityState\(\)\./, 'finalState.')
+            .replace(/^context\./, 'ctx.');
+        }
+        return wrapLines(text.startsWith('switch') ? text : text + ' ?', 18, 2);
       }
 
       function estimateEdgePillWidth(e, isRollback) {
@@ -3482,7 +3687,8 @@
 
         if (node.kind === 'TERMINAL_COMPLETED') {
           const h = Math.max(38, multiPortMinH);
-          return { w: 126, h, baseH: h, sub: '' };
+          const w = node.isFailureRollbackTerminal ? 156 : 126;
+          return { w, h, baseH: h, sub: '' };
         }
         if (node.kind === 'DECISION_DIAMOND') {
           const lines = getDiamondLines(node);
@@ -4535,7 +4741,7 @@
         // Render routed edges
         routed.forEach(({ edge, srcNode, dstNode, lane, d, labelX, labelY }) => {
           const isEdgeRollback = isRollback || lane === 'REVERT' || edge.isRevertEdge;
-          const isFailDrop = lane === 'FAILURE_DROP' || edge.isFailureDrop;
+          const isFailDrop = lane === 'FAILURE_DROP' || edge.isFailureDrop || edge.isFailureTransition;
           const isPairGuide = lane === 'PAIR_GUIDE' || edge.isSelfRevertGuide;
           const isBranch = !isEdgeRollback && !isFailDrop && !isPairGuide && Boolean(edge.branchLabel);
           const isPreHookEdge = isEdgeRollback && edge.hookPhase === 'PRE';
@@ -4553,7 +4759,12 @@
           let simEdgeClass = '';
           if (simState) {
             if (isFailDrop) {
-              simEdgeClass = ' sim-active-revert';
+              if (edge.isSimFailDrop) {
+                simEdgeClass = ' sim-active-revert';
+              } else {
+                const originMatch = (edge.originSourceId || edge.sourceId) === simState.failedCmdId;
+                simEdgeClass = originMatch ? ' sim-active-revert' : ' sim-dim';
+              }
             } else if (isEdgeRollback) {
               const activeHook = edge.isHookLink && simState.activeRevertCmdIds.has(edge.ownerCmdId);
               const activeUndo = edge.pairKey && simState.activeRevertEdgePairKeys.has(edge.pairKey);
@@ -4572,13 +4783,14 @@
             const skippedSummary = (edge.skippedQueries && edge.skippedQueries.length)
               ? ` (skips ${edge.skippedQueries.join(', ')})`
               : '';
-            const edgeTitle = isFailDrop ? `${edge.branchLabel} • ${edge.eventName}` :
+            const edgeTitle = isFailDrop ? ([edge.branchLabel, edge.eventName].filter(Boolean).join(' • ') || 'Throw NonRetryableExecutorException') :
                               isEdgeRollback ? (dstNode ? `→ ${dstNode.label}${skippedSummary}` : 'Rollback transition') :
                               ([edge.branchLabel, edge.eventName].filter(Boolean).join(' • ') ||
                                (dstNode && dstNode.kind !== 'DECISION_DIAMOND' ? `→ ${dstNode.label}` : 'Saga transition'));
             edgeGroup.addEventListener('click', () => navigateTo(edge.filePath, edge.lineNumber));
             bindClickableHover(edgeGroup, {
-              tag: isFailDrop ? 'FAILURE TRIGGER' :
+              tag: edge.isThrownFailDrop || edge.isFailureTransition ? 'THROW NON-RETRYABLE' :
+                   isFailDrop ? 'FAILURE TRIGGER' :
                    isPairGuide ? 'SELF REVERT' :
                    isEdgeRollback ? (edge.isHookLink ? `${edge.hookPhase || 'HOOK'} STEP` : 'LIFO ROLLBACK') :
                    (edge.branchLabel ? 'BRANCH' : 'TRANSITION'),
@@ -4908,8 +5120,10 @@
 
           if (node.kind === 'TERMINAL_COMPLETED') {
             const rx = Math.min(20, Math.round(pos.h / 2));
-            const termColor = node.isRevertedTerminal ? c.post : c.accent;
-            const termText = node.isRevertedTerminal ? '↺  REVERTED' : '✓  COMPLETED';
+            const termColor = node.isFailureRollbackTerminal ? c.err : (node.isRevertedTerminal ? c.post : c.accent);
+            const termText = node.isFailureRollbackTerminal
+              ? ('↺  ' + (node.label || 'TRIGGERS REVERT'))
+              : (node.isRevertedTerminal ? '↺  REVERTED' : '✓  COMPLETED');
             group.appendChild(svgEl('rect', {
               class: 'card-bg',
               x: 0, y: 0, width: pos.w, height: pos.h, rx,

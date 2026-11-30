@@ -22,6 +22,7 @@ data class HookTransition(
     val isToDefaultExecutor: Boolean = false,
     val eventName: String? = null,
     val conditionLabel: String? = null,
+    val conditionParts: List<String> = emptyList(),
     val switchExpression: String? = null,
     val executionMode: StepExecutionMode = StepExecutionMode.SYNC_CONTINUOUS,
     val isPauseResumeTransition: Boolean = false,
@@ -65,9 +66,12 @@ data class FlowEdge(
     val targetId: String,
     val eventName: String?,
     val conditionLabel: String?,
+    val conditionParts: List<String> = emptyList(),
     val switchExpression: String? = null,
     val executionMode: StepExecutionMode,
     val isPauseResumeTransition: Boolean,
+    val isFailureTransition: Boolean = false,
+    val compensateThisStep: Boolean = false,
     val filePath: String?,
     val lineNumber: Int
 )

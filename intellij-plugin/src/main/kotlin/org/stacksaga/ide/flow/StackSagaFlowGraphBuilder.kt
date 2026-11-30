@@ -20,12 +20,16 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
         val targetClass: PsiClass?,
         val isComplete: Boolean,
         val isResumeTransition: Boolean,
+        val isFailureTransition: Boolean = false,
+        val compensateThisStep: Boolean = false,
         val eventName: String?,
         val conditionLabel: String?,
+        val conditionParts: List<String> = emptyList(),
         val switchExpression: String?,
         val executionMode: StepExecutionMode,
         val filePath: String?,
-        val lineNumber: Int
+        val lineNumber: Int,
+        val textOffset: Int
     )
 
     fun buildForDomainEntity(domainEntityClass: PsiClass): SagaFlowGraph {
@@ -153,9 +157,25 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                 postHooks = postHooks
             )
 
-            val transitions = extractDoProcessTransitions(execClass)
+            val transitions = extractDoProcessTransitions(execClass, match.category)
             for (tr in transitions) {
-                if (tr.isComplete) {
+                if (tr.isFailureTransition) {
+                    edges += FlowEdge(
+                        id = "e${++edgeSeq}",
+                        sourceId = execId,
+                        targetId = "terminal:ROLLBACK",
+                        eventName = tr.eventName,
+                        conditionLabel = tr.conditionLabel,
+                        conditionParts = tr.conditionParts,
+                        switchExpression = tr.switchExpression,
+                        executionMode = tr.executionMode,
+                        isPauseResumeTransition = false,
+                        isFailureTransition = true,
+                        compensateThisStep = tr.compensateThisStep,
+                        filePath = tr.filePath,
+                        lineNumber = tr.lineNumber
+                    )
+                } else if (tr.isComplete) {
                     val completeId = "terminal:COMPLETED"
                     nodes.putIfAbsent(
                         completeId,
@@ -177,6 +197,7 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                         targetId = completeId,
                         eventName = tr.eventName,
                         conditionLabel = tr.conditionLabel,
+                        conditionParts = tr.conditionParts,
                         switchExpression = tr.switchExpression,
                         executionMode = tr.executionMode,
                         isPauseResumeTransition = tr.isResumeTransition,
@@ -191,6 +212,7 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                         targetId = targetId,
                         eventName = tr.eventName,
                         conditionLabel = tr.conditionLabel,
+                        conditionParts = tr.conditionParts,
                         switchExpression = tr.switchExpression,
                         executionMode = tr.executionMode,
                         isPauseResumeTransition = tr.isResumeTransition,
@@ -261,14 +283,13 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
         }
     }
 
-    private fun extractDoProcessTransitions(execClass: PsiClass): List<TransitionInfo> {
+    private fun extractDoProcessTransitions(execClass: PsiClass, category: ExecutorCategory): List<TransitionInfo> {
         val doProcess = execClass.findMethodsByName("doProcess", false).firstOrNull() ?: return emptyList()
         val body = doProcess.body ?: return emptyList()
         val terminalNames = setOf("toNextExecutor", "resumeToNextExecutor", "complete", "resumeToComplete")
 
         val calls = PsiTreeUtil.findChildrenOfType(body, PsiMethodCallExpression::class.java)
             .filter { it.methodExpression.referenceName in terminalNames }
-            .sortedBy { it.textOffset }
 
         val transitions = mutableListOf<TransitionInfo>()
         for (call in calls) {
@@ -287,13 +308,45 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                 isResumeTransition = isResume,
                 eventName = chainDetails.eventName,
                 conditionLabel = condition.label,
+                conditionParts = condition.parts,
                 switchExpression = condition.switchExpression,
                 executionMode = chainDetails.mode,
                 filePath = path,
-                lineNumber = line
+                lineNumber = line,
+                textOffset = call.textOffset
             )
         }
-        return transitions
+
+        val throwStatements = PsiTreeUtil.findChildrenOfType(body, PsiThrowStatement::class.java)
+        for (stmt in throwStatements) {
+            val details = StackSagaPsiHelper.extractNonRetryableThrowDetails(stmt) ?: continue
+            val condition = extractEnclosingCondition(stmt, doProcess)
+            val catchSection = PsiTreeUtil.getParentOfType(stmt, PsiCatchSection::class.java, true, PsiMethod::class.java)
+            val catchExName = catchSection?.parameter?.type?.presentableText
+            val eventLabel = listOfNotNull(
+                catchExName?.let { "catch ($it)" },
+                details.eventName
+            ).joinToString(" • ").takeIf { it.isNotBlank() }
+            val (path, line) = locationOf(stmt)
+
+            transitions += TransitionInfo(
+                targetClass = null,
+                isComplete = false,
+                isResumeTransition = false,
+                isFailureTransition = true,
+                compensateThisStep = category == ExecutorCategory.COMMAND && details.compensateThisStep,
+                eventName = eventLabel,
+                conditionLabel = condition.label,
+                conditionParts = condition.parts,
+                switchExpression = condition.switchExpression,
+                executionMode = StepExecutionMode.SYNC_CONTINUOUS,
+                filePath = path,
+                lineNumber = line,
+                textOffset = stmt.textOffset
+            )
+        }
+
+        return transitions.sortedBy { it.textOffset }
     }
 
     private data class ChainDetails(val eventName: String?, val mode: StepExecutionMode)
@@ -343,7 +396,11 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
         return false
     }
 
-    private data class ConditionContext(val label: String?, val switchExpression: String?)
+    private data class ConditionContext(
+        val label: String?,
+        val parts: List<String> = emptyList(),
+        val switchExpression: String?
+    )
 
     private fun extractEnclosingCondition(element: PsiElement, boundaryMethod: PsiMethod): ConditionContext {
         val parts = mutableListOf<String>()
@@ -395,8 +452,9 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
             parent = parent.parent
         }
 
-        if (parts.isEmpty()) return ConditionContext(null, null)
-        return ConditionContext(parts.asReversed().joinToString(" && "), switchExpr)
+        if (parts.isEmpty()) return ConditionContext(null, emptyList(), null)
+        val ordered = parts.asReversed()
+        return ConditionContext(ordered.joinToString(" && "), ordered, switchExpr)
     }
 
     private fun findPrecedingSwitchLabel(statementInsideSwitch: PsiElement): String? {
@@ -432,7 +490,7 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
 
     private fun compactText(raw: String): String {
         val normalized = raw.replace(Regex("\\s+"), " ").trim()
-        return if (normalized.length > 42) normalized.take(39) + "..." else normalized
+        return if (normalized.length > 72) normalized.take(69) + "..." else normalized
     }
 
     private fun traceSubExecutorChain(
@@ -497,6 +555,7 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                             isToDefaultExecutor = true,
                             eventName = chainDetails.eventName,
                             conditionLabel = condition.label,
+                            conditionParts = condition.parts,
                             switchExpression = condition.switchExpression,
                             executionMode = chainDetails.mode,
                             isPauseResumeTransition = isResume,
@@ -514,6 +573,7 @@ class StackSagaFlowGraphBuilder(private val project: Project) {
                                     isToDefaultExecutor = false,
                                     eventName = chainDetails.eventName,
                                     conditionLabel = condition.label,
+                                    conditionParts = condition.parts,
                                     switchExpression = condition.switchExpression,
                                     executionMode = chainDetails.mode,
                                     isPauseResumeTransition = isResume,

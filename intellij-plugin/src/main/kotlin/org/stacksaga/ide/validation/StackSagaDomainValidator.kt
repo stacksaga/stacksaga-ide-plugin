@@ -342,7 +342,10 @@ class StackSagaDomainValidator(private val project: Project) {
             }
         }
 
-        if (transitionCount == 0 && !hasNullReturn) {
+        val hasNonRetryableThrow = PsiTreeUtil.findChildrenOfType(body, PsiThrowStatement::class.java)
+            .any { StackSagaPsiHelper.extractNonRetryableThrowDetails(it) != null }
+
+        if (transitionCount == 0 && !hasNullReturn && !hasNonRetryableThrow) {
             addIssue(
                 ValidationSeverity.ERROR,
                 "NO_TRANSITION_IN_DOPROCESS",
