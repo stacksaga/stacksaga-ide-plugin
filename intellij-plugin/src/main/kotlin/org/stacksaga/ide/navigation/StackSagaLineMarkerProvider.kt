@@ -3,7 +3,7 @@ package org.stacksaga.ide.navigation
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerProvider
 import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder
-import com.intellij.ide.util.DefaultPsiElementCellRenderer
+import com.intellij.codeInsight.navigation.impl.PsiTargetPresentationRenderer
 import com.intellij.psi.*
 import com.intellij.psi.util.PsiTreeUtil
 import org.stacksaga.ide.StackSagaConstants
@@ -57,7 +57,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
                 result.add(
                     NavigationGutterIconBuilder.create(StackSagaIcons.DomainEntity)
                         .setTargets(targets)
-                        .setCellRenderer { StackSagaNavigationCellRenderer() }
+                        .setTargetRenderer { StackSagaNavigationTargetRenderer() }
                         .setPopupTitle("StackSaga Components for ${psiClass.name}")
                         .setTooltipText("Navigate to Executors, Listeners & SagaTemplate usages")
                         .createLineMarkerInfo(anchor)
@@ -84,7 +84,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             result.add(
                 NavigationGutterIconBuilder.create(icon)
                     .setTargets(targets)
-                    .setCellRenderer { StackSagaNavigationCellRenderer() }
+                    .setTargetRenderer { StackSagaNavigationTargetRenderer() }
                     .setPopupTitle("Navigate from ${psiClass.name}")
                     .setTooltipText("Navigate to DomainEntity (${executorMatch.domainEntityClass.name}) & related steps")
                     .createLineMarkerInfo(anchor)
@@ -101,7 +101,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             result.add(
                 NavigationGutterIconBuilder.create(StackSagaIcons.Listener)
                     .setTargets(targets)
-                    .setCellRenderer { StackSagaNavigationCellRenderer() }
+                    .setTargetRenderer { StackSagaNavigationTargetRenderer() }
                     .setPopupTitle("StackSaga Domain for ${psiClass.name}")
                     .setTooltipText("Navigate to ${listenerMatch.domainEntityClass.name} & Executors")
                     .createLineMarkerInfo(anchor)
@@ -145,7 +145,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             result.add(
                 NavigationGutterIconBuilder.create(StackSagaIcons.SagaTemplate)
                     .setTargets(targets)
-                    .setCellRenderer { StackSagaNavigationCellRenderer() }
+                    .setTargetRenderer { StackSagaNavigationTargetRenderer() }
                     .setPopupTitle("Pausable Executors for ${domainEntity.name}")
                     .setTooltipText("Navigate to pausable Executors / ${domainEntity.name}")
                     .createLineMarkerInfo(anchor)
@@ -214,7 +214,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
         return StackSagaPsiHelper.findPausableExecutorsForDomain(domainClass)
     }
 
-    private class StackSagaNavigationCellRenderer : DefaultPsiElementCellRenderer() {
+    internal class StackSagaNavigationTargetRenderer : PsiTargetPresentationRenderer<PsiElement>() {
         override fun getElementText(element: PsiElement): String {
             if (element is PsiMethodCallExpression || element is PsiAnnotation) {
                 val formatted = formatSingleLineSnippet(element.text)
@@ -223,7 +223,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
             return formatSingleLineSnippet(super.getElementText(element))
         }
 
-        override fun getContainerText(element: PsiElement, name: String?): String? {
+        override fun getContainerText(element: PsiElement): String? {
             if (element is PsiMethodCallExpression || element is PsiAnnotation) {
                 val ownerClass = PsiTreeUtil.getParentOfType(element, PsiClass::class.java)
                 if (ownerClass != null) {
@@ -232,7 +232,7 @@ class StackSagaLineMarkerProvider : RelatedItemLineMarkerProvider() {
                     if (!location.isNullOrBlank()) return "(in $location)"
                 }
             }
-            return super.getContainerText(element, name)?.let { formatSingleLineSnippet(it) }
+            return super.getContainerText(element)?.let { formatSingleLineSnippet(it) }
         }
     }
 

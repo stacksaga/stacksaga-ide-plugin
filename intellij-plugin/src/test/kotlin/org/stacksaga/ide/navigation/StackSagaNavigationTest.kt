@@ -185,6 +185,35 @@ class StackSagaNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             "stepManager.success(\"VALIDATED_USER\").asSync().noPause().toNextExecutor(ReserveOrderExecutor.class)",
             formatted
         )
+
+        val domainClass = myFixture.addClass("package com.example.nav; import org.stacksaga.api.DomainEntity; public class NavDomain extends DomainEntity {}")
+        val cmdTarget = myFixture.addClass("package com.example.nav; import org.stacksaga.annotation.SagaExecutor; import org.stacksaga.api.executor.CommandExecutor; @SagaExecutor(executeFor = \"s\", value = \"t\") public class TargetCmd implements CommandExecutor<NavDomain> {}")
+        val caller = myFixture.addClass(
+            """
+            package com.example.nav;
+            import org.stacksaga.annotation.SagaExecutor;
+            import org.stacksaga.api.executor.QueryExecutor;
+            import org.stacksaga.api.step.ProcessStepManager;
+
+            @SagaExecutor(executeFor = "u", value = "c")
+            public class CallerQuery implements QueryExecutor<NavDomain> {
+                public ProcessStepManager<NavDomain> doProcess(ProcessStepManager<NavDomain> stepManager) {
+                    return stepManager
+                            .success("OK")
+                            .asSync()
+                            .noPause()
+                            .toNextExecutor(TargetCmd.class);
+                }
+            }
+            """.trimIndent()
+        )
+        val callExpr = com.intellij.psi.util.PsiTreeUtil.findChildOfType(caller, com.intellij.psi.PsiMethodCallExpression::class.java)!!
+        val presentation = StackSagaLineMarkerProvider.StackSagaNavigationTargetRenderer().getPresentation(callExpr)
+        assertFalse(presentation.presentableText.contains('\n'))
+        assertFalse(presentation.presentableText.contains("  "))
+        assertEquals("(in CallerQuery.doProcess())", presentation.containerText)
+        assertEquals("NavDomain", StackSagaLineMarkerProvider.StackSagaNavigationTargetRenderer().getPresentation(domainClass).presentableText)
+        assertNotNull(cmdTarget)
     }
 
     private fun resolveTargets(gutter: com.intellij.codeInsight.daemon.GutterMark): List<PsiElement> {
