@@ -1,0 +1,135 @@
+{
+  "name": "stacksaga-vscode",
+  "displayName": "StackSaga",
+  "description": "StackSaga Saga Orchestration Explorer, Interactive Flow Diagram Visualizer, Validation Diagnostics & Navigation for Java",
+  "version": "1.0.0",
+  "publisher": "stacksaga",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Visualization",
+    "Linters"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/*.java",
+    "onLanguage:java",
+    "onView:stacksagaExplorer",
+    "onCommand:stacksaga.openFlowDiagram"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "stacksaga",
+          "title": "StackSaga",
+          "icon": "media/icons/stacksaga-toolwindow.svg"
+        }
+      ]
+    },
+    "views": {
+      "stacksaga": [
+        {
+          "id": "stacksagaExplorer",
+          "name": "StackSaga Explorer",
+          "contextualTitle": "StackSaga"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "stacksagaExplorer",
+        "contents": "No @SagaDomainEntity classes found in workspace.\n[Refresh Explorer](command:stacksaga.refreshExplorer)"
+      }
+    ],
+    "commands": [
+      {
+        "command": "stacksaga.openFlowDiagram",
+        "title": "Open Flow Diagram",
+        "category": "StackSaga",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "stacksaga.refreshExplorer",
+        "title": "Refresh",
+        "category": "StackSaga",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "stacksaga.jumpToSource",
+        "title": "Jump to Source",
+        "category": "StackSaga",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "stacksaga.showQuickPick",
+        "title": "Navigate Components",
+        "category": "StackSaga"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "stacksaga.openFlowDiagram",
+          "when": "view == stacksagaExplorer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "stacksaga.refreshExplorer",
+          "when": "view == stacksagaExplorer",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "stacksaga.jumpToSource",
+          "when": "view == stacksagaExplorer && viewItem =~ /hasLocation/",
+          "group": "inline@1"
+        },
+        {
+          "command": "stacksaga.openFlowDiagram",
+          "when": "view == stacksagaExplorer && (viewItem =~ /domainEntity/ || viewItem =~ /flowDiagram/)",
+          "group": "inline@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "StackSaga",
+      "properties": {
+        "stacksaga.enableCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show StackSaga navigation CodeLens above classes and transition calls."
+        },
+        "stacksaga.enableGutterIcons": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show StackSaga component icons in the editor gutter."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "watch": "node esbuild.config.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package": "npm run build && npx vsce package"
+  },
+  "dependencies": {
+    "java-parser": "^2.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}
