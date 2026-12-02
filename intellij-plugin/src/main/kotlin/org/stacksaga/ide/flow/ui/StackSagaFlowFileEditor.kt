@@ -12,9 +12,6 @@ import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.TextEditor
-import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
-import com.intellij.openapi.fileEditor.ex.FileEditorOpenMode
-import com.intellij.openapi.fileEditor.ex.FileEditorOpenRequest
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
@@ -190,7 +187,6 @@ class StackSagaFlowFileEditor(
         if (project.isDisposed) return
         ApplicationManager.getApplication().invokeLater({
             if (project.isDisposed) return@invokeLater
-            cefBrowser.cefBrowser.invalidate()
             cefBrowser.component.revalidate()
             cefBrowser.component.repaint()
             rootPanel.revalidate()
@@ -225,13 +221,7 @@ class StackSagaFlowFileEditor(
                 ?: LocalFileSystem.getInstance().refreshAndFindFileByPath(path)
                 ?: return@invokeLater
 
-            val manager = FileEditorManagerEx.getInstanceEx(project)
             val mainFrame = WindowManager.getInstance().getFrame(project)
-            val mainSplitters = (mainFrame as? java.awt.Component)?.let { manager.getSplittersFor(it) }
-                ?: manager.splitters
-            val targetWindow = mainSplitters.currentWindow
-                ?: mainSplitters.getWindows().firstOrNull { !it.isDisposed }
-
             if (mainFrame is Frame) {
                 if ((mainFrame.extendedState and Frame.ICONIFIED) != 0) {
                     mainFrame.extendedState = mainFrame.extendedState and Frame.ICONIFIED.inv()
@@ -241,44 +231,7 @@ class StackSagaFlowFileEditor(
                 mainFrame.requestFocus()
             }
 
-            if (targetWindow != null) {
-                val composite = manager.openFile(
-                    vFile,
-                    FileEditorOpenRequest(
-                        targetWindow = targetWindow,
-                        openMode = FileEditorOpenMode.DEFAULT,
-                        selectAsCurrent = true,
-                        reuseOpen = true,
-                        requestFocus = true
-                    )
-                )
-                val textEditor = (composite.allEditors.firstOrNull { it is TextEditor } as? TextEditor)
-                    ?: (targetWindow.getComposite(vFile)?.allEditors?.firstOrNull { it is TextEditor } as? TextEditor)
-                    ?: (manager.getSelectedEditor(vFile) as? TextEditor)
-
-                if (textEditor != null) {
-                    val editor = textEditor.editor
-                    val lineCount = editor.document.lineCount.coerceAtLeast(1)
-                    val targetLine = (line - 1).coerceIn(0, lineCount - 1)
-                    editor.caretModel.moveToLogicalPosition(LogicalPosition(targetLine, 0))
-                    editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
-                    IdeFocusManager.getInstance(project).requestFocus(editor.contentComponent, true)
-                } else {
-                    OpenFileDescriptor(project, vFile, (line - 1).coerceAtLeast(0), 0).navigate(true)
-                }
-            } else {
-                // Fallback if main frame currently has zero open editor splits
-                val opened = OpenFileDescriptor(project, vFile, (line - 1).coerceAtLeast(0), 0)
-                opened.navigate(true)
-            }
-
-            if (mainFrame is Frame) {
-                ApplicationManager.getApplication().invokeLater({
-                    if (!project.isDisposed) {
-                        mainFrame.toFront()
-                    }
-                }, ModalityState.defaultModalityState())
-            }
+            OpenFileDescriptor(project, vFile, (line - 1).coerceAtLeast(0), 0).navigate(true)
         }, ModalityState.defaultModalityState())
     }
 
@@ -297,7 +250,7 @@ class StackSagaFlowFileEditor(
 
         ApplicationManager.getApplication().invokeLater({
             if (project.isDisposed) return@invokeLater
-            val descriptor = FileSaverDescriptor(dialogTitle, dialogDescription, extension)
+            val descriptor = FileSaverDescriptor(dialogTitle, dialogDescription, extension, extension)
             val wrapper = FileChooserFactory.getInstance()
                 .createSaveFileDialog(descriptor, project)
                 .save(project.guessProjectDir(), defaultName) ?: return@invokeLater

@@ -4,13 +4,11 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
-import com.intellij.openapi.fileEditor.ex.FileEditorOpenMode
-import com.intellij.openapi.fileEditor.ex.FileEditorOpenRequest
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.SimpleToolWindowPanel
-import com.intellij.openapi.wm.WindowManager
+import com.intellij.openapi.util.Computable
 import com.intellij.pom.Navigatable
 import com.intellij.psi.PsiElement
 import com.intellij.ui.DoubleClickListener
@@ -340,10 +338,14 @@ class StackSagaExplorerPanel(private val project: Project) :
             openFlowDiagram(stackSagaNode.domainEntityName, stackSagaNode.domainEntityQName)
             return true
         }
-        val element: PsiElement? = stackSagaNode.pointer?.element
-        if (element != null) {
-            val navigatable = element as? Navigatable
-            if (navigatable != null && navigatable.canNavigate()) {
+        val pointer = stackSagaNode.pointer
+        if (pointer != null) {
+            val navigatable = ApplicationManager.getApplication().runReadAction(Computable {
+                val element = pointer.element
+                val nav = element as? Navigatable
+                if (nav != null && nav.canNavigate()) nav else null
+            })
+            if (navigatable != null) {
                 navigatable.navigate(true)
             }
             return true
@@ -376,27 +378,7 @@ class StackSagaExplorerPanel(private val project: Project) :
 
     private fun openFlowDiagram(domainName: String, domainQName: String) {
         val vf = StackSagaFlowVirtualFile(domainName, domainQName)
-        val manager = FileEditorManagerEx.getInstanceEx(project)
-        val request = FileEditorOpenRequest(
-            openMode = FileEditorOpenMode.NEW_WINDOW,
-            selectAsCurrent = true,
-            reuseOpen = true,
-            requestFocus = true
-        )
-        val composite = manager.openFile(vf, request)
-        ApplicationManager.getApplication().invokeLater {
-            if (project.isDisposed) return@invokeLater
-            val mainFrame = WindowManager.getInstance().getFrame(project)
-            val comp = composite.allEditors.firstOrNull()?.component
-                ?: manager.getAllEditors(vf).firstOrNull()?.component
-                ?: return@invokeLater
-            val window = SwingUtilities.getWindowAncestor(comp)
-            if (window is Frame && window !== mainFrame) {
-                window.extendedState = window.extendedState or Frame.MAXIMIZED_BOTH
-                window.toFront()
-                window.requestFocus()
-            }
-        }
+        FileEditorManager.getInstance(project).openFile(vf, true)
     }
 
     override fun dispose() {

@@ -1,7 +1,7 @@
 <idea-plugin>
-    <id>org.stacksaga.ide.intellij</id>
+    <id>org.stacksaga.ide</id>
     <name>StackSaga</name>
-    <vendor email="support@stacksaga.org" url="https://www.stacksaga.org">StackSaga</vendor>
+    <vendor email="info@stacksaga.org" url="https://www.stacksaga.org">StackSaga</vendor>
 
     <description><![CDATA[
         Developer experience plugin for the <b>StackSaga</b> distributed saga orchestration framework.
@@ -13,11 +13,36 @@
             <li><code>TransactionEventListener</code> and <code>ReactiveTransactionEventListener</code> implementations</li>
             <li><code>SagaTemplate</code> initiation, resumption, and state-query call sites</li>
         </ul>
+        <b>Key Features:</b>
+        <ul>
+            <li><b>Interactive Flow Diagram:</b> Dual-lane Forward &amp; Compensating Rollback (LIFO) visualization with Pre/Post Hook conditional trees, <code>if/else</code> and <code>switch</code> branching, and interactive failure simulation.</li>
+            <li><b>Compile-Time Validation &amp; Quick Fixes:</b> Real-time inspections for StackSaga contracts, immutability, null-return safety, and naming rules.</li>
+            <li><b>Bidirectional Navigation:</b> Gutter icons and quick-pick popups linking Domain Entities, Executors, Hooks, and Callers.</li>
+        </ul>
     ]]></description>
+
+    <change-notes><![CDATA[
+        <h3>1.0.3</h3>
+        <ul>
+            <li>Fixed EDT ReadAction threading exception when clicking or double-clicking items in the StackSaga Explorer tree.</li>
+        </ul>
+        <h3>1.0.2</h3>
+        <ul>
+            <li>Fixed binary compatibility for IntelliJ IDEA 2024.3, 2025.1, and 2025.2 (FileSaverDescriptor varargs and JCEF repaint).</li>
+        </ul>
+        <h3>1.0.1</h3>
+        <ul>
+            <li>Improved compatibility across IntelliJ IDEA 2024.3 through 2026.3+ by using stable FileEditorManager APIs and removing unnecessary JCEF module dependency.</li>
+        </ul>
+        <h3>1.0.0</h3>
+        <ul>
+            <li>Initial public release of the StackSaga IntelliJ IDEA plugin.</li>
+            <li>Added StackSaga Explorer ToolWindow, Interactive Flow Diagram visualizer, real-time inspections &amp; quick fixes, and bidirectional gutter navigation.</li>
+        </ul>
+    ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.java</depends>
-    <depends>com.intellij.modules.jcef</depends>
 
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow id="StackSaga"
