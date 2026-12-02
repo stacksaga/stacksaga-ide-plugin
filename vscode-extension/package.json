@@ -2,9 +2,27 @@
   "name": "stacksaga-vscode",
   "displayName": "StackSaga",
   "description": "StackSaga Saga Orchestration Explorer, Interactive Flow Diagram Visualizer, Validation Diagnostics & Navigation for Java",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "stacksaga",
   "license": "Apache-2.0",
+  "icon": "media/icon.png",
+  "homepage": "https://www.stacksaga.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/stacksaga/stacksaga-ide-plugin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/stacksaga/stacksaga-ide-plugin/issues"
+  },
+  "keywords": [
+    "stacksaga",
+    "saga",
+    "microservices",
+    "spring-boot",
+    "java",
+    "workflow",
+    "diagram"
+  ],
   "engines": {
     "vscode": "^1.90.0"
   },
