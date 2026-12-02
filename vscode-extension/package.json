@@ -1,8 +1,8 @@
 {
   "name": "stacksaga-vscode",
-  "displayName": "StackSaga",
+  "displayName": "StackSaga DevTools",
   "description": "StackSaga Saga Orchestration Explorer, Interactive Flow Diagram Visualizer, Validation Diagnostics & Navigation for Java",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "publisher": "stacksaga",
   "license": "Apache-2.0",
   "icon": "media/icon.png",

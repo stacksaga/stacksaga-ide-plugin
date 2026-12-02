@@ -1,6 +1,6 @@
 <idea-plugin>
     <id>org.stacksaga.ide</id>
-    <name>StackSaga</name>
+    <name>StackSaga DevTools</name>
     <vendor email="info@stacksaga.org" url="https://www.stacksaga.org">StackSaga</vendor>
 
     <description><![CDATA[
@@ -22,6 +22,10 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>1.0.4</h3>
+        <ul>
+            <li>Updated plugin display name to StackSaga DevTools.</li>
+        </ul>
         <h3>1.0.3</h3>
         <ul>
             <li>Fixed EDT ReadAction threading exception when clicking or double-clicking items in the StackSaga Explorer tree.</li>
