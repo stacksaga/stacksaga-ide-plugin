@@ -115,6 +115,14 @@ export class ThemeColor {
   constructor(public readonly id: string) {}
 }
 
+export class FileDecoration {
+  constructor(
+    public badge?: string,
+    public tooltip?: string,
+    public color?: ThemeColor
+  ) {}
+}
+
 export const workspace = {
   textDocuments: [] as { uri: Uri; fileName: string; getText: () => string; languageId: string }[],
   findFiles: async () => [] as Uri[],

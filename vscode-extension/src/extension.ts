@@ -8,6 +8,7 @@ import {
   StackSagaCodeLensProvider,
 } from './navigation/codeLensProvider.js';
 import { StackSagaDefinitionProvider } from './navigation/definitionProvider.js';
+import { StackSagaFileDecorationProvider } from './navigation/fileDecorations.js';
 import { StackSagaGutterDecorations } from './navigation/gutterDecorations.js';
 import { WorkspaceJavaIndex } from './parser/workspaceIndex.js';
 import { StackSagaScanner } from './scanner/stackSagaScanner.js';
@@ -33,6 +34,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.extensionUri,
     () => index.getTypeResolver()
   );
+  const fileDecorationProvider = new StackSagaFileDecorationProvider(() =>
+    index.getTypeResolver()
+  );
 
   const runFullScan = () => {
     const scanner = new StackSagaScanner(index.getTypeResolver(), validateDomainEntity);
@@ -41,6 +45,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     diagnostics.updateFromDomains(currentDomains);
     codeLensProvider.refresh();
     gutterDecorations.updateEditor(vscode.window.activeTextEditor);
+    fileDecorationProvider.refresh();
   };
 
   const flowPanelManager = new FlowDiagramPanelManager(
@@ -72,7 +77,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       providedCodeActionKinds: StackSagaQuickFixProvider.providedCodeActionKinds,
     }),
     vscode.languages.registerCodeLensProvider(javaSelector, codeLensProvider),
-    vscode.languages.registerDefinitionProvider(javaSelector, definitionProvider)
+    vscode.languages.registerDefinitionProvider(javaSelector, definitionProvider),
+    vscode.window.registerFileDecorationProvider(fileDecorationProvider)
   );
 
   // Register Commands
@@ -214,6 +220,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (e.affectsConfiguration('stacksaga')) {
         codeLensProvider.refresh();
         gutterDecorations.updateEditor(vscode.window.activeTextEditor);
+        fileDecorationProvider.refresh();
       }
     })
   );

@@ -108,6 +108,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show StackSaga component icons in the editor gutter."
+        },
+        "stacksaga.enableFileBadges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show StackSaga component badges (DE, CE, QE, PR, PO, TL) in the File Explorer and Editor Tabs."
         }
       }
     }

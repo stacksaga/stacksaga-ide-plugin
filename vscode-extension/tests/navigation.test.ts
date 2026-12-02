@@ -5,6 +5,7 @@ import {
   StackSagaCodeLensProvider,
 } from '../src/navigation/codeLensProvider.js';
 import { StackSagaDefinitionProvider } from '../src/navigation/definitionProvider.js';
+import { StackSagaFileDecorationProvider } from '../src/navigation/fileDecorations.js';
 import { WorkspaceJavaIndex } from '../src/parser/workspaceIndex.js';
 import { StackSagaScanner } from '../src/scanner/stackSagaScanner.js';
 
@@ -102,5 +103,40 @@ public class MakePaymentExecutor implements CommandExecutor<NavDomain> {
     const defLoc = defProvider.provideDefinition(mockDoc, new vscode.Position(callLineIdx, colIdx));
     expect(defLoc).not.toBeNull();
     expect(defLoc!.uri.fsPath.replace(/\\/g, '/')).toContain('MakePaymentExecutor.java');
+  });
+
+  it('provides FileDecoration badges (DE, CE, QE) for StackSaga Java files', () => {
+    const index = new WorkspaceJavaIndex();
+    index.setInMemoryFiles([
+      {
+        filePath: '/proj/NavDomain.java',
+        sourceText: `
+package com.example.nav;
+import org.stacksaga.api.DomainEntity;
+public class NavDomain extends DomainEntity {}
+        `,
+      },
+      {
+        filePath: '/proj/MakePaymentExecutor.java',
+        sourceText: `
+package com.example.nav;
+import org.stacksaga.api.executor.CommandExecutor;
+public class MakePaymentExecutor implements CommandExecutor<NavDomain> {}
+        `,
+      },
+      {
+        filePath: '/proj/CheckUserExecutor.java',
+        sourceText: `
+package com.example.nav;
+import org.stacksaga.api.executor.QueryExecutor;
+public class CheckUserExecutor implements QueryExecutor<NavDomain> {}
+        `,
+      },
+    ]);
+
+    const decProvider = new StackSagaFileDecorationProvider(() => index.getTypeResolver());
+    expect(decProvider.provideFileDecoration(vscode.Uri.file('/proj/NavDomain.java'))?.badge).toBe('DE');
+    expect(decProvider.provideFileDecoration(vscode.Uri.file('/proj/MakePaymentExecutor.java'))?.badge).toBe('CE');
+    expect(decProvider.provideFileDecoration(vscode.Uri.file('/proj/CheckUserExecutor.java'))?.badge).toBe('QE');
   });
 });
